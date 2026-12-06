@@ -69,41 +69,6 @@ flutter run
 
 ---
 
-## 四端一键打包
-
-| 目标平台 | 打包命令 | 输出路径 |
-| :--- | :--- | :--- |
-| **macOS (`.dmg` + `.app`)** | `./desktop/packaging/build_mac.sh` | `desktop/dist/codog-<ver>-macos-<arch>.dmg` |
-| **Windows (`.exe`)** | `powershell -ExecutionPolicy Bypass -File .\desktop\packaging\build_win.ps1` | `desktop/dist/codog-v<semver>-windows-x64.exe` |
-| **Android (`.apk`)** | `./mobile/scripts/build_android.sh` | `mobile/dist/codog-v<semver>-android.apk` |
-| **iOS (未签名 `.ipa`)** | `./mobile/scripts/build_ios_ipa.sh` | `mobile/dist/codog-v<semver>-ios-unsigned.ipa` |
-
-> **iOS 安装说明**：`*-ios-unsigned.ipa` 为未签名发布包，可通过 AltStore / SideStore / Sideloadly / TrollStore 侧载安装；若拥有 Apple Developer 账号，可在 `mobile/` 下执行 `flutter build ipa` 上传 TestFlight 或 App Store。
-
-### GitHub Actions 云端自动构建
-
-项目内置 [.github/workflows/build.yml](.github/workflows/build.yml)。推送代码至 `main` 分支后，GitHub Actions 会自动运行桌面端 `pytest` + 移动端 `flutter test`（含跨端互通验证），并在 **Actions → Artifacts** 中直接产出全部四端安装包：
-- `codog-macos-dmg`
-- `codog-windows-exe`
-- `codog-android-apk`
-- `codog-ios-ipa`
-
----
-
-## 统一版本号管理
-
-全平台版本由根目录的 [VERSION.json](VERSION.json) 统一控制，只需修改一处并运行同步脚本即可同时更新桌面端 UI、`pyproject.toml`、`codog.spec`、移动端 `pubspec.yaml` 与 `version.dart`：
-
-```bash
-# 修改 VERSION.json 后同步全平台
-python3 scripts/sync_version.py
-
-# 或一行命令直接升级并同步（示例）
-python3 scripts/sync_version.py --display beta.2 --semver 1.0.0-beta.2 --build 2
-```
-
----
-
 ## 项目目录结构
 
 ```text
