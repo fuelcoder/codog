@@ -67,7 +67,7 @@ class MainWindow(QMainWindow):
         brand_text.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         brand = QLabel("codog")
         brand.setObjectName("brandTitle")
-        brand_sub = QLabel(f"v{__version__} · @solomon")
+        brand_sub = QLabel(f"{__version__} · @solomon")
         brand_sub.setObjectName("brandSubtitle")
         brand_text.addWidget(brand)
         brand_text.addWidget(brand_sub)

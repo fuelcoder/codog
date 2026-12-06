@@ -13,11 +13,11 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            artifact_name: codog-macos-app
-            artifact_path: desktop/dist/codog.app
+            artifact_name: codog-macos-dmg
+            artifact_path: desktop/dist/*.dmg
           - os: windows-latest
             artifact_name: codog-windows-exe
-            artifact_path: desktop/dist/codog.exe
+            artifact_path: desktop/dist/codog-v*-windows-x64.exe
 
     runs-on: ${{ matrix.os }}
 
@@ -38,9 +38,16 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: uv run pytest -v
 
-      - name: Package desktop binary with PyInstaller
+      - name: Package desktop binary (macOS .dmg / Windows .exe)
         working-directory: desktop
-        run: uv run pyinstaller --noconfirm --clean packaging/codog.spec
+        shell: bash
+        run: |
+          if [[ "${RUNNER_OS}" == "macOS" ]]; then
+            chmod +x packaging/build_mac.sh
+            ./packaging/build_mac.sh
+          else
+            powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1
+          fi
 
       - name: Upload desktop artifact
         uses: actions/upload-artifact@v4
@@ -81,10 +88,41 @@ jobs:
 
       - name: Build Android Release APK
         working-directory: mobile
-        run: flutter build apk --release
+        run: |
+          chmod +x scripts/build_android.sh
+          ./scripts/build_android.sh
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: codog-android-apk
-          path: mobile/build/app/outputs/flutter-apk/app-release.apk
+          path: mobile/dist/codog-v*-android.apk
+
+  mobile-build-ios-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter dependencies
+        working-directory: mobile
+        run: flutter pub get
+
+      - name: Build unsigned iOS Release IPA
+        working-directory: mobile
+        run: |
+          chmod +x scripts/build_ios_ipa.sh
+          ./scripts/build_ios_ipa.sh
+
+      - name: Upload iOS unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codog-ios-ipa
+          path: mobile/dist/codog-v*-ios-unsigned.ipa
