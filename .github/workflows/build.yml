@@ -3,6 +3,7 @@ name: Build & Test codog (Desktop + Mobile)
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -126,3 +127,27 @@ jobs:
         with:
           name: codog-ios-ipa
           path: mobile/dist/codog-v*-ios-unsigned.ipa
+
+  publish-release:
+    needs:
+      - desktop-test-and-build
+      - mobile-test-and-build-android
+      - mobile-build-ios-ipa
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release_assets/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
