@@ -5,13 +5,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOBILE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${MOBILE_DIR}/.." && pwd)"
 
-SEMVER="$(python3 -c "import json; print(json.load(open('${REPO_ROOT}/VERSION.json'))['semver'])")"
+VERSION="$(python3 -c "import json; print(json.load(open('${REPO_ROOT}/VERSION.json'))['display'])")"
 OUT_DIR="${MOBILE_DIR}/dist"
-OUT_IPA="${OUT_DIR}/codog-v${SEMVER}-ios-unsigned.ipa"
+OUT_IPA="${OUT_DIR}/codog-${VERSION}-ios-unsigned.ipa"
 STAGE_DIR="${MOBILE_DIR}/build/ipa_stage"
 
 cd "${MOBILE_DIR}"
-echo "==> Building unsigned iOS Release app (v${SEMVER})..."
+echo "==> Building unsigned iOS Release app (${VERSION})..."
 flutter build ios --release --no-codesign
 
 echo "==> Packaging ${OUT_IPA}..."

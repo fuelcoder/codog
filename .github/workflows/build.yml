@@ -18,7 +18,7 @@ jobs:
             artifact_path: desktop/dist/*.dmg
           - os: windows-latest
             artifact_name: codog-windows-exe
-            artifact_path: desktop/dist/codog-v*-windows-x64.exe
+            artifact_path: desktop/dist/codog-*-windows-x64.exe
 
     runs-on: ${{ matrix.os }}
 
@@ -97,7 +97,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: codog-android-apk
-          path: mobile/dist/codog-v*-android.apk
+          path: mobile/dist/codog-*-android.apk
 
   mobile-build-ios-ipa:
     runs-on: macos-latest
@@ -126,7 +126,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: codog-ios-ipa
-          path: mobile/dist/codog-v*-ios-unsigned.ipa
+          path: mobile/dist/codog-*-ios-unsigned.ipa
 
   publish-release:
     needs:

@@ -4,8 +4,8 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DesktopDir = Resolve-Path (Join-Path $ScriptDir "..")
 $RepoRoot = Resolve-Path (Join-Path $DesktopDir "..")
 $VersionInfo = Get-Content (Join-Path $RepoRoot "VERSION.json") -Raw | ConvertFrom-Json
-$Semver = $VersionInfo.semver
-$OutName = "codog-v$Semver-windows-x64.exe"
+$Display = $VersionInfo.display
+$OutName = "codog-$Display-windows-x64.exe"
 
 Set-Location $DesktopDir
 Write-Host "==> Syncing dependencies with uv..."
