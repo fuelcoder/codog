@@ -1,0 +1,90 @@
+name: Build & Test codog (Desktop + Mobile)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  desktop-test-and-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            artifact_name: codog-macos-app
+            artifact_path: desktop/dist/codog.app
+          - os: windows-latest
+            artifact_name: codog-windows-exe
+            artifact_path: desktop/dist/codog.exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Sync Python 3.12 dependencies
+        working-directory: desktop
+        run: uv sync --python 3.12 --extra dev
+
+      - name: Run pytest suite
+        working-directory: desktop
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run pytest -v
+
+      - name: Package desktop binary with PyInstaller
+        working-directory: desktop
+        run: uv run pyinstaller --noconfirm --clean packaging/codog.spec
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_path }}
+
+  mobile-test-and-build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17 (for Android Gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare Flutter platform files & dependencies
+        working-directory: mobile
+        run: |
+          if [ ! -d "android" ] || [ ! -d "ios" ]; then
+            flutter create --platforms=android,ios --org com.codog --project-name codog_mobile .
+          fi
+          flutter pub get
+
+      - name: Run Flutter unit & Python<->Flutter golden interop tests
+        working-directory: mobile
+        run: flutter test
+
+      - name: Build Android Release APK
+        working-directory: mobile
+        run: flutter build apk --release
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: codog-android-apk
+          path: mobile/build/app/outputs/flutter-apk/app-release.apk

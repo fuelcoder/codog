@@ -1,0 +1,43 @@
+{
+  "id": "disguise",
+  "name": "日常文档伪装词库",
+  "description": "模拟常见系统缓存、日志、会议纪要或备份文件命名，降低视觉关注度",
+  "separator": "_",
+  "adjectives": [
+    "annual", "app", "archive", "asset", "audit", "auto", "backup", "batch",
+    "build", "cache", "client", "cloud", "config", "core", "daily", "data",
+    "debug", "default", "delta", "deploy", "dev", "draft", "export", "final",
+    "index", "init", "internal", "local", "log", "main", "manual", "meeting",
+    "meta", "metric", "migration", "monthly", "net", "node", "notes", "office",
+    "ops", "package", "patch", "plan", "policy", "preview", "prod", "project",
+    "public", "quarterly", "raw", "release", "remote", "report", "review", "runtime",
+    "sample", "schema", "service", "session", "shared", "snapshot", "source", "spec",
+    "stage", "static", "status", "storage", "summary", "sync", "sys", "system",
+    "table", "task", "team", "temp", "template", "test", "trace", "update",
+    "user", "util", "vendor", "weekly", "work", "workspace"
+  ],
+  "nouns": [
+    "activity", "adapter", "archive", "artifact", "backup", "balance", "base", "blob",
+    "board", "brief", "buffer", "bundle", "cache", "calendar", "catalog", "channel",
+    "check", "checkpoint", "chunk", "client", "cluster", "collection", "commit", "component",
+    "config", "container", "content", "context", "copy", "counter", "data", "dataset",
+    "detail", "digest", "doc", "draft", "dump", "engine", "entry", "env",
+    "event", "export", "extract", "feed", "file", "filter", "flow", "folder",
+    "form", "frame", "graph", "group", "guide", "handler", "header", "history",
+    "image", "import", "index", "info", "input", "instance", "inventory", "item",
+    "job", "journal", "layer", "layout", "ledger", "lib", "link", "list",
+    "loader", "lock", "log", "manifest", "map", "matrix", "memo", "merge",
+    "message", "meta", "metric", "minutes", "mirror", "model", "module", "monitor",
+    "node", "note", "object", "offset", "order", "output", "pack", "page",
+    "param", "part", "patch", "payload", "plan", "plugin", "pool", "portal",
+    "profile", "project", "proxy", "query", "queue", "record", "ref", "registry",
+    "release", "report", "repo", "request", "resource", "result", "review", "route",
+    "rule", "sample", "schedule", "schema", "scope", "script", "section", "segment",
+    "series", "server", "service", "session", "setting", "shard", "sheet", "signal",
+    "slide", "snapshot", "source", "spec", "stack", "stage", "state", "stat",
+    "status", "store", "stream", "summary", "sync", "table", "tag", "target",
+    "task", "template", "thread", "ticket", "timeline", "token", "trace", "track",
+    "tree", "unit", "update", "usage", "value", "vector", "version", "view",
+    "volume", "worker", "workflow"
+  ]
+}

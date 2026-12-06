@@ -1,0 +1,36 @@
+name: codog_mobile
+description: codog cross-platform zero-metadata file encryption app (Android & iOS).
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cryptography: ^2.7.0
+  file_picker: ^13.0.0
+  path_provider: ^2.1.4
+  path: ^1.9.0
+  share_plus: ^13.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/codog_icon.png
+    - assets/dictionaries/disguise.json
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/codog_icon.png"
+  adaptive_icon_background: "#D7ECFA"
+  adaptive_icon_foreground: "assets/codog_icon.png"
+  remove_alpha_ios: true

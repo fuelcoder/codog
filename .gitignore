@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+dist/
+build/
+*.spec.bak
+.pytest_cache/
+*.egg-info/
+
+# Flutter / Mobile build & local machine caches
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins*
+mobile/android/.gradle/
+mobile/android/.kotlin/
+mobile/android/local.properties
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/ios/Flutter/ephemeral/
+mobile/ios/Flutter/Generated.xcconfig
+mobile/ios/Flutter/flutter_export_environment.sh
+mobile/ios/Runner/GeneratedPluginRegistrant.*
+mobile/android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+*.iml
+
+# Signing keys & secrets (NEVER commit)
+*.jks
+*.keystore
+key.properties
+*.p12
+*.mobileprovision
+
+# OS / IDE / temp files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.part
+.codog_tmp_*
