@@ -5,7 +5,7 @@
 <h1 align="center">codog</h1>
 
 <p align="center">
-  全平台（<strong>macOS · Windows · Android · iOS / iPadOS</strong>）零元数据流式文件加解密工具<br />
+  全平台（<strong>macOS · Windows · Linux · Android · iOS / iPadOS</strong>）流式文件加解密工具<br />
   任意一端加密的密文，均可在其他端 100% 字节级无损解密
 </p>
 
@@ -45,10 +45,20 @@
     xattr -cr /Applications/codog.app
     ```
 
-### Windows（64 位）
-- 下载 `codog-<版本>-windows-x64.exe`。
+### Windows（x64 / ARM64 原生支持）
+- 普通 Intel / AMD 电脑下载 `codog-<版本>-windows-x64.exe`；
+- 骁龙 / Surface 等 ARM64 电脑下载原生 `codog-<版本>-windows-arm64.exe`。
 - 单文件绿色免安装，**直接双击即可运行**（无需安装 Python 或其他运行库）。
 - 若 Windows Defender SmartScreen 弹出「Windows 已保护你的电脑」提示，点击 **「更多信息」→「仍要运行」** 即可。
+
+### Linux（x64 / ARM64 AppImage）
+- x86_64 电脑下载 `codog-<版本>-linux-x64.AppImage`；ARM64 设备（如树莓派 64 位 / ARM 工作站）下载 `codog-<版本>-linux-arm64.AppImage`。
+- 赋予可执行权限后直接双击或终端运行：
+  ```bash
+  chmod +x codog-*-linux-*.AppImage
+  ./codog-*-linux-*.AppImage
+  ```
+- 若在 Ubuntu 24.04 等未预装 FUSE 2 的系统上无法直接启动，可安装 `libfuse2t64`（或直接加参数 `./codog-*-linux-*.AppImage --appimage-extract-and-run` 运行）。
 
 ### Android
 - 下载 `codog-<版本>-android.apk` 到手机并点击安装。
@@ -94,7 +104,8 @@
 | 平台 | 技术栈 | 打包产物 |
 | :--- | :--- | :--- |
 | **macOS** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-macos-arm64.dmg` / `codog.app` |
-| **Windows** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-windows-x64.exe` |
+| **Windows** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-windows-x64.exe` / `codog-<ver>-windows-arm64.exe` |
+| **Linux** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-linux-x64.AppImage` / `codog-<ver>-linux-arm64.AppImage` |
 | **Android** | Flutter + Dart (`cryptography` + `Isolate` 后台流式引擎) | `codog-<ver>-android.apk` |
 | **iOS / iPadOS** | Flutter + Dart（原生支持 iPhone 与 iPad 横竖屏/分屏自适应） | `codog-<ver>-ios-unsigned.ipa` |
 
@@ -104,7 +115,7 @@
 
 ## 开发者构建与运行
 
-### 1. 桌面端（Windows / macOS）
+### 1. 桌面端（Windows / macOS / Linux）
 
 ```bash
 cd desktop
@@ -143,7 +154,7 @@ codog/
 ├── shared/
 │   ├── assets/                      # 共用小狗图标 (.png / .icns / .ico)
 │   └── dictionaries/                # 共用内置词库 (disguise.json)
-├── desktop/                         # Python + PySide6 桌面端及 Win/Mac 打包脚本
+├── desktop/                         # Python + PySide6 桌面端及 Win/Mac/Linux 打包脚本
 ├── mobile/                          # Flutter Android / iOS 移动端及打包脚本
-└── .github/workflows/build.yml      # 四端自动化测试与打包 CI 工作流
+└── .github/workflows/build.yml      # 全平台自动化测试与打包 CI 工作流
 ```

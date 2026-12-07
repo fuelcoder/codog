@@ -15,7 +15,8 @@ QMainWindow, QWidget {
     background-color: #EEF6FD;
     color: #24384E;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "SF Pro Text",
-                 "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+                 "PingFang SC", "Microsoft YaHei UI", "Segoe UI",
+                 "Noto Sans CJK SC", "WenQuanYi Micro Hei", sans-serif;
     font-size: 13px;
 }
 

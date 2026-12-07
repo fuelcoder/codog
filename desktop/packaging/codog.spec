@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Unified PyInstaller spec for building macOS codog.app and Windows codog.exe."""
+"""Unified PyInstaller spec for building macOS codog.app, Windows codog.exe, and Linux bundle."""
 
 import sys
 from pathlib import Path
@@ -96,6 +96,28 @@ if sys.platform == "darwin":
             "CFBundleVersion": "2",
             "NSHighResolutionCapable": True,
         },
+    )
+elif sys.platform.startswith("linux"):
+    # Linux onedir bundle (dist/codog/) for fast-starting AppImage packaging
+    exe = EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="codog",
+        debug=False,
+        bootloader_ignore_signals=False,
+        strip=False,
+        upx=False,
+        console=False,
+    )
+    coll = COLLECT(
+        exe,
+        a.binaries,
+        a.datas,
+        strip=False,
+        upx=False,
+        name="codog",
     )
 else:
     # Windows single-file executable (dist/codog.exe)

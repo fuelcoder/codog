@@ -15,14 +15,33 @@ jobs:
             artifact_name: codog-macos-dmg
             artifact_path: desktop/dist/*.dmg
           - os: windows-latest
-            artifact_name: codog-windows-exe
+            artifact_name: codog-windows-x64-exe
             artifact_path: desktop/dist/codog-*-windows-x64.exe
+          - os: windows-11-arm
+            artifact_name: codog-windows-arm64-exe
+            artifact_path: desktop/dist/codog-*-windows-arm64.exe
+          - os: ubuntu-22.04
+            artifact_name: codog-linux-x64-appimage
+            artifact_path: desktop/dist/codog-*-linux-x64.AppImage
+          - os: ubuntu-24.04-arm
+            artifact_name: codog-linux-arm64-appimage
+            artifact_path: desktop/dist/codog-*-linux-arm64.AppImage
 
     runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Linux Qt6 & AppImage system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            file libegl1 libgl1 libglib2.0-0 libfontconfig1 libdbus-1-3 \
+            libxkbcommon0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -37,13 +56,16 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: uv run pytest -v
 
-      - name: Package desktop binary (macOS .dmg / Windows .exe)
+      - name: Package desktop binary (macOS .dmg / Windows .exe / Linux .AppImage)
         working-directory: desktop
         shell: bash
         run: |
           if [[ "${RUNNER_OS}" == "macOS" ]]; then
             chmod +x packaging/build_mac.sh
             ./packaging/build_mac.sh
+          elif [[ "${RUNNER_OS}" == "Linux" ]]; then
+            chmod +x packaging/build_linux.sh
+            ./packaging/build_linux.sh
           else
             powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1
           fi
