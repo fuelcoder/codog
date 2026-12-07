@@ -62,11 +62,14 @@ def test_random_and_dictionary_names(tmp_path: Path) -> None:
     after_remove = store.remove_word("disguise", "my_custom_token")
     assert "my_custom_token" not in after_remove.all_words
 
-    # Reload and verify persistence + deletion
+    # Reload and verify persistence + deletion (both custom and built-in)
     reloaded_ids = [d.id for d in store.list_dictionaries()]
     assert imported.id in reloaded_ids
     assert store.delete_custom_dictionary(imported.id) is True
     assert imported.id not in [d.id for d in store.list_dictionaries()]
+
+    assert store.delete_dictionary("disguise") is True
+    assert "disguise" not in [d.id for d in store.list_dictionaries()]
 
 
 def test_resolve_unique_output_path(tmp_path: Path) -> None:

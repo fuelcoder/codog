@@ -9,6 +9,8 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/crypto/cipher.dart';
 import '../../core/crypto/format.dart';
 import '../../core/crypto/isolate_runner.dart';
+import '../../core/crypto/kdf.dart';
+import '../../core/crypto/keyfile.dart';
 import '../../core/crypto/naming.dart';
 import '../../theme/codog_theme.dart';
 import '../../widgets/codog_widgets.dart';
@@ -23,6 +25,8 @@ const List<(String, String)> _commonExtensions = [
   ('.docx', 'docx'),
   ('.txt', 'txt'),
 ];
+
+enum _DecryptMethod { passphrase, keyfile }
 
 class DecryptPage extends StatefulWidget {
   const DecryptPage({super.key});
@@ -39,7 +43,14 @@ class _DecryptPageState extends State<DecryptPage> {
   String? _inspectMessage;
   StatusKind _inspectKind = StatusKind.info;
 
+  _DecryptMethod _method = _DecryptMethod.passphrase;
   final List<TextEditingController> _keyCtrls = [];
+  String? _keyFilePath;
+  String? _keyFileName;
+  KeyFileInspectInfo? _keyFileInfo;
+  String? _keyFileMsg;
+  StatusKind _keyFileKind = StatusKind.info;
+
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _extCtrl = TextEditingController();
 
@@ -91,6 +102,7 @@ class _DecryptPageState extends State<DecryptPage> {
       }
       final mMib = info.argon2MKib ~/ 1024;
       final padTag = info.isPadded ? ' · 随机体积填充' : '';
+      final extTag = info.hasExt ? ' · 内置加密后缀' : '';
 
       final stem = file.name.toLowerCase().endsWith('.codog')
           ? p.basenameWithoutExtension(file.name)
@@ -102,11 +114,13 @@ class _DecryptPageState extends State<DecryptPage> {
         _selectedSize = size;
         _inspectInfo = info;
         _inspectKind = StatusKind.info;
-        _inspectMessage = '已识别 codog v${info.version} 文件 · $modeDesc · Argon2id $mMib MiB$padTag';
+        _inspectMessage =
+            '已识别 codog v${info.version} 文件 · $modeDesc · Argon2id $mMib MiB$padTag$extTag';
         _rebuildKeyControllers(info.requiredInputKeys);
         _nameCtrl.text = '${stem}_decrypted';
         _statusText = null;
         _lastOutputPath = null;
+        _refreshKeyFileMatch();
       });
     } catch (err) {
       if (!mounted) return;
@@ -120,7 +134,50 @@ class _DecryptPageState extends State<DecryptPage> {
         _rebuildKeyControllers(0);
         _statusText = null;
         _lastOutputPath = null;
+        _refreshKeyFileMatch();
       });
+    }
+  }
+
+  Future<void> _pickKeyFile() async {
+    final files = await FilePicker.pickFiles(type: FileType.any);
+    if (files.isEmpty) return;
+    final file = files.first;
+    final path = file.path;
+    if (path == null) return;
+    try {
+      final kfInfo = await inspectKeyFile(path);
+      if (!mounted) return;
+      setState(() {
+        _keyFilePath = path;
+        _keyFileName = file.name;
+        _keyFileInfo = kfInfo;
+        _refreshKeyFileMatch();
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _keyFilePath = null;
+        _keyFileName = file.name;
+        _keyFileInfo = null;
+        _keyFileKind = StatusKind.error;
+        _keyFileMsg = '无效的密钥文件：$err';
+      });
+    }
+  }
+
+  void _refreshKeyFileMatch() {
+    final kf = _keyFileInfo;
+    if (kf == null) return;
+    if (_inspectInfo == null) {
+      _keyFileKind = StatusKind.info;
+      _keyFileMsg = '已读取有效密钥文件，请先选择密文文件';
+    } else if (constantTimeEquals(kf.targetMac, _inspectInfo!.headerMac)) {
+      _keyFileKind = StatusKind.success;
+      _keyFileMsg = '密钥文件与当前密文完全匹配，可直接点击「开始解密」';
+    } else {
+      _keyFileKind = StatusKind.error;
+      _keyFileMsg = '该密钥文件与当前选中的密文文件不匹配！';
     }
   }
 
@@ -130,14 +187,32 @@ class _DecryptPageState extends State<DecryptPage> {
       return;
     }
 
-    final keys = _keyCtrls.map((c) => c.text).toList();
-    if (keys.any((k) => k.isEmpty)) {
-      _showToast('请完整填写所有密钥输入框');
-      return;
-    }
-    if (_inspectInfo!.keyMode == KeyMode.and && keys.toSet().length != keys.length) {
-      _showToast('AND 模式需要输入彼此不同的全部密钥');
-      return;
+    final autoExt = _inspectInfo!.hasExt;
+    late final DecryptOptions options;
+    if (_method == _DecryptMethod.keyfile) {
+      if (_keyFilePath == null || _keyFileInfo == null) {
+        _showToast('请先选择有效的 codog 密钥文件');
+        return;
+      }
+      if (!constantTimeEquals(_keyFileInfo!.targetMac, _inspectInfo!.headerMac)) {
+        _showToast('所选密钥文件与当前密文不匹配');
+        return;
+      }
+      options = DecryptOptions(
+        keyFilePath: _keyFilePath,
+        autoRestoreExtension: autoExt,
+      );
+    } else {
+      final keys = _keyCtrls.map((c) => c.text).toList();
+      if (keys.any((k) => k.isEmpty)) {
+        _showToast('请完整填写所有密钥输入框');
+        return;
+      }
+      if (_inspectInfo!.keyMode == KeyMode.and && keys.toSet().length != keys.length) {
+        _showToast('AND 模式需要输入彼此不同的全部密钥');
+        return;
+      }
+      options = DecryptOptions(keys: keys, autoRestoreExtension: autoExt);
     }
 
     final docsDir = await getApplicationDocumentsDirectory();
@@ -147,7 +222,7 @@ class _DecryptPageState extends State<DecryptPage> {
     final stem = _nameCtrl.text.trim().isEmpty
         ? '${_selectedName ?? "codog"}_decrypted'
         : _nameCtrl.text.trim();
-    final ext = normalizeExtension(_extCtrl.text);
+    final ext = autoExt ? '' : normalizeExtension(_extCtrl.text);
     final outPath = await resolveUniqueOutputPath(outDir.path, stem, extension: ext);
 
     setState(() {
@@ -161,7 +236,7 @@ class _DecryptPageState extends State<DecryptPage> {
     final handle = CryptoIsolateRunner.runDecrypt(
       inputPath: _selectedPath!,
       outputPath: outPath,
-      options: DecryptOptions(keys: keys),
+      options: options,
       onProgress: (done, total) {
         if (!mounted) return;
         setState(() => _progress = total <= 0 ? 1.0 : (done / total).clamp(0.0, 1.0));
@@ -192,12 +267,13 @@ class _DecryptPageState extends State<DecryptPage> {
     }
   }
 
-  Future<void> _shareOutput() async {
+  Future<void> _shareOutput(BuildContext btnContext) async {
     if (_lastOutputPath == null) return;
     await SharePlus.instance.share(
       ShareParams(
         files: [XFile(_lastOutputPath!)],
         text: p.basename(_lastOutputPath!),
+        sharePositionOrigin: shareOriginFromContext(btnContext),
       ),
     );
   }
@@ -217,8 +293,7 @@ class _DecryptPageState extends State<DecryptPage> {
     final info = _inspectInfo;
     final isSingle = info != null && info.keyMode == KeyMode.or && info.keyCount == 1;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+    return CodogResponsiveListView(
       children: [
         // Card 1: Encrypted file
         CodogCard(
@@ -241,34 +316,89 @@ class _DecryptPageState extends State<DecryptPage> {
         ),
         const SizedBox(height: 14),
 
-        // Card 2: Dynamic Keys
+        // Card 2: Decrypt method (Passphrase OR Key File)
         CodogCard(
-          title: '2. 输入解密密钥',
-          child: info == null
-              ? const Text(
-                  '请先选择加密文件',
-                  style: TextStyle(color: CodogColors.textMuted, fontSize: 12.5),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (var i = 0; i < _keyCtrls.length; i++) ...[
-                      CodogKeyField(
-                        label: isSingle ? '主密钥' : '密钥 ${i + 1}',
-                        controller: _keyCtrls[i],
-                        showStrength: false,
-                        showGenerator: false,
-                      ),
-                      if (i < _keyCtrls.length - 1) const SizedBox(height: 10),
-                    ],
+          title: '2. 解密方式与密钥',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CodogSegmentedControl<_DecryptMethod>(
+                options: const [
+                  CodogSegmentOption(_DecryptMethod.passphrase, '输入密钥'),
+                  CodogSegmentOption(_DecryptMethod.keyfile, '密钥文件'),
+                ],
+                value: _method,
+                onChanged: (m) => setState(() => _method = m),
+              ),
+              const SizedBox(height: 12),
+              if (_method == _DecryptMethod.passphrase) ...[
+                if (info == null)
+                  const Text(
+                    '请先选择加密文件',
+                    style: TextStyle(color: CodogColors.textMuted, fontSize: 12.5),
+                  )
+                else
+                  for (var i = 0; i < _keyCtrls.length; i++) ...[
+                    CodogKeyField(
+                      label: isSingle ? '主密钥' : '密钥 ${i + 1}',
+                      controller: _keyCtrls[i],
+                      showStrength: false,
+                      showGenerator: false,
+                    ),
+                    if (i < _keyCtrls.length - 1) const SizedBox(height: 10),
                   ],
+              ] else ...[
+                CodogSubCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _keyFileName ?? '尚未选择密钥文件 (.codogkey / 无后缀)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: _keyFileName != null
+                                    ? CodogColors.textPrimary
+                                    : CodogColors.textMuted,
+                                fontSize: 13,
+                                fontWeight: _keyFileName != null
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton(
+                            onPressed: _busy ? null : _pickKeyFile,
+                            child: const Text('选择密钥文件'),
+                          ),
+                        ],
+                      ),
+                      if (_keyFileMsg != null) ...[
+                        const SizedBox(height: 10),
+                        CodogStatusBanner(text: _keyFileMsg!, kind: _keyFileKind),
+                      ] else ...[
+                        const SizedBox(height: 8),
+                        const Text(
+                          '选择对应的加密密钥文件后即可直接解密，无需输入口令。',
+                          style: TextStyle(color: CodogColors.textMuted, fontSize: 12.5),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
+              ],
+            ],
+          ),
         ),
         const SizedBox(height: 14),
 
-        // Card 3: Output filename & extension
+        // Card 3: Output filename (& legacy manual extension fallback)
         CodogCard(
-          title: '3. 解密输出文件名与后缀',
+          title: '3. 解密输出设置',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -278,28 +408,36 @@ class _DecryptPageState extends State<DecryptPage> {
                   labelText: '输出文件名（不含后缀）',
                 ),
               ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: _extCtrl,
-                decoration: const InputDecoration(
-                  labelText: '解密后后缀（如 pdf / png / mp4，可留空）',
+              if (info != null && info.hasExt) ...[
+                const SizedBox(height: 10),
+                const CodogStatusBanner(
+                  text: '密文已加密保留原后缀，解密后将自动还原，无需手动指定。',
+                  kind: StatusKind.info,
                 ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: _commonExtensions.map((pair) {
-                  final (label, extVal) = pair;
-                  return ActionChip(
-                    label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                    backgroundColor: CodogColors.softAccentBg,
-                    side: const BorderSide(color: CodogColors.softAccentBorder),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-                    onPressed: () => setState(() => _extCtrl.text = extVal),
-                  );
-                }).toList(),
-              ),
+              ] else if (info != null && !info.hasExt) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _extCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '解密后后缀（旧版密文未内置后缀，如 pdf / png，可留空）',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _commonExtensions.map((pair) {
+                    final (label, extVal) = pair;
+                    return ActionChip(
+                      label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                      backgroundColor: CodogColors.softAccentBg,
+                      side: const BorderSide(color: CodogColors.softAccentBorder),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                      onPressed: () => setState(() => _extCtrl.text = extVal),
+                    );
+                  }).toList(),
+                ),
+              ],
             ],
           ),
         ),
@@ -347,10 +485,12 @@ class _DecryptPageState extends State<DecryptPage> {
         ],
         if (_lastOutputPath != null) ...[
           const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _shareOutput,
-            icon: const Icon(Icons.ios_share_rounded, size: 18),
-            label: const Text('导出 / 保存还原文件 / 分享'),
+          Builder(
+            builder: (btnCtx) => OutlinedButton.icon(
+              onPressed: () => _shareOutput(btnCtx),
+              icon: const Icon(Icons.ios_share_rounded, size: 18),
+              label: const Text('导出 / 保存还原文件 / 分享'),
+            ),
           ),
         ],
       ],

@@ -7,7 +7,7 @@ Status: Normative (Single Source of Truth for Desktop Python & Mobile Flutter im
 
 ## 1. Design Goals
 
-- **Zero Original Metadata**: Ciphertext files MUST NOT store the original filename, original file extension, timestamps, or OS identifiers.
+- **Zero Plaintext Metadata**: Ciphertext headers MUST NOT store original filenames, original extensions, timestamps, or OS identifiers in plaintext. Optionally (`FLAG_HAS_EXT = 0x02`), the normalized original file extension (never the filename stem) may be encrypted inside the AEAD payload prefix so decryption can restore it automatically.
 - **Dual Multi-Key Modes**:
   - `OR` (`0x01`): Any single valid key out of `N` (`1 <= N <= 32`) decrypts the file.
   - `AND` (`0x02`): All `N` (`2 <= N <= 32`) keys are required to decrypt the file (order-independent).
@@ -27,7 +27,7 @@ Status: Normative (Single Source of Truth for Desktop Python & Mobile Flutter im
 | 4 | 1 | `version` | `u8` | Must be `0x01` |
 | 5 | 1 | `key_mode` | `u8` | `0x01` = OR, `0x02` = AND |
 | 6 | 1 | `key_count` | `u8` | Number of keys `N` (`1..=32` for OR; `2..=32` for AND) |
-| 7 | 1 | `flags` | `u8` | Bitmask: bit 0 (`0x01`) = `FLAG_PADDED`; bits 1..7 MUST be `0` |
+| 7 | 1 | `flags` | `u8` | Bitmask: bit 0 (`0x01`) = `FLAG_PADDED`, bit 1 (`0x02`) = `FLAG_HAS_EXT`; bits 2..7 MUST be `0` |
 | 8 | 4 | `argon2_m_kib` | `u32 LE` | Argon2id memory cost in KiB (default `32768`; valid `8192..=524288`) |
 | 12 | 4 | `argon2_t_cost` | `u32 LE` | Argon2id time iterations (default `3`; valid `1..=16`) |
 | 16 | 4 | `argon2_p_cost` | `u32 LE` | Argon2id parallelism lanes (default `2`; valid `1..=16`) |
@@ -152,18 +152,68 @@ ct_chunk    = ChaCha20Poly1305(payload_key).encrypt(chunk_nonce, pt_chunk, chunk
 ### 4.3 Optional Random Tail Padding (`FLAG_PADDED = 0x01`)
 
 When `flags & 0x01 != 0`:
-- Encryptor picks a random padding length `P` (e.g., `128 <= P <= 4096`, always `P + 2 <= chunk_size`) and `P` CSPRNG bytes `pad_bytes`.
+- All non-final chunks MUST remain exact `chunk_size` bytes. If `input_size > 0` and `input_size % chunk_size == chunk_size - 1`, the encryptor adjusts `chunk_size` in the header (within `[4096, 16 MiB]`) before writing so that the final partial slice always leaves at least 2 bytes for `u16_le(P)`.
 - Let `tail` be the last plaintext slice (`0 <= len(tail) <= chunk_size`):
-  - If `len(tail) + P + 2 <= chunk_size`: emit one final chunk (`is_final = 1`) with `pt = tail || pad_bytes || u16_le(P)`.
-  - Otherwise: emit `tail` as a non-final chunk (`is_final = 0`), then emit a final chunk (`is_final = 1`) with `pt = pad_bytes || u16_le(P)`.
+  - If `len(tail) == chunk_size`: emit `tail` as a non-final chunk (`is_final = 0`), then emit a final chunk (`is_final = 1`) with `pt = pad_bytes || u16_le(P)` (`P + 2 <= chunk_size`).
+  - Otherwise (`len(tail) <= chunk_size - 2`): pick `P` within `[0, min(4096, chunk_size - len(tail) - 2)]` (preferring `P >= 128` when room permits) and emit one final chunk (`is_final = 1`) with `pt = tail || pad_bytes || u16_le(P)`.
 - **Decryption** of the final chunk when `flags & 0x01 != 0`:
   - Verify `len(pt) >= 2`, read `P = u16_le(pt[-2:])`, verify `P + 2 <= len(pt)`.
   - Emit `pt[0 : len(pt) - 2 - P]`.
 
-### 4.4 Truncation & EOF Verification
+### 4.4 Encrypted Extension Prefix (`FLAG_HAS_EXT = 0x02`)
+
+When `flags & 0x02 != 0`:
+- The encrypted payload stream begins with a 1-to-33-byte header **inside Chunk 0's AEAD plaintext** (never in plaintext in the file header):
+  ```text
+  ext_prefix = u8(ext_len) || UTF8(ext)    # 0 <= ext_len <= 32, normalized lowercase without leading "."
+  ```
+- Only the original file extension (e.g., `"pdf"`, `"png"`, or `""` when extensionless) is encoded; the original filename stem is never stored.
+- During decryption of Chunk 0 (after stripping any tail padding if Chunk 0 is also final):
+  - Verify `len(pt) >= 1`, read `ext_len = pt[0]`, verify `ext_len <= 32` and `1 + ext_len <= len(pt)`.
+  - Decode `UTF8(pt[1 : 1 + ext_len])`, sanitize via `normalize_extension`, and emit only `pt[1 + ext_len :]` to the output file.
+
+### 4.5 Truncation & EOF Verification
 
 During decryption, the reader reads ciphertext chunks of size `chunk_size + 16` with 1-byte lookahead to detect EOF:
 - Every chunk before EOF is decrypted with `is_final = 0x00`.
 - The chunk reaching EOF MUST decrypt with `is_final = 0x01`.
 - If EOF is reached immediately after the header (0 ciphertext bytes), fail with `TruncatedFileError`.
 - If decryption fails on any chunk, delete the temporary `.part` output file immediately and fail with `TamperedPayloadError`.
+
+---
+
+## 5. Encrypted Key File Format (`CDGK` v1)
+
+An encrypted key file (default extension `.codogkey`, optionally extensionless) stores a single ciphertext's 32-byte `FEK` in AEAD-encrypted binary form, strictly bound to the exact target `CDG1` ciphertext via both its 32-byte `header_mac` and its 16-byte `file_salt` (which is **not** stored in the key file). Exporting and decrypting with a key file require **no extra passphrase**, and the key file stores zero original passphrase, filename, or extension metadata.
+
+### 5.1 Binary Layout (Fixed 116 bytes)
+
+| Offset | Size | Field | Type | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| 0 | 4 | `magic` | `bytes` | ASCII `"CDGK"` (`43 44 47 4B`) |
+| 4 | 1 | `version` | `u8` | Must be `0x01` |
+| 5 | 1 | `flags` | `u8` | Must be `0x00` |
+| 6 | 2 | `reserved` | `u16 LE` | Must be `0x0000` |
+| 8 | 16 | `key_salt` | `bytes` | CSPRNG random 16-byte salt |
+| 24 | 12 | `wrap_nonce` | `bytes` | CSPRNG random 12-byte ChaCha20-Poly1305 nonce |
+| 36 | 32 | `target_mac` | `bytes` | 32-byte `header_mac` of the bound `CDG1` encrypted file |
+| 68 | 48 | `wrapped_fek` | `bytes` | `ChaCha20-Poly1305(KEK, wrap_nonce, FEK(32B), aad = bytes[0..68])` |
+
+### 5.2 Key Derivation & Verification
+
+```text
+KEK = HKDF-SHA256(
+    ikm  = target_file_salt (16B) || target_header_mac (32B),
+    salt = key_salt (16B),
+    info = b"codog-v1-keyfile-kek",
+    len  = 32
+)
+```
+
+Decryption with a key file MUST:
+1. Verify exact 116-byte length, `CDGK` magic, `version == 1`, `flags == 0`, and `reserved == 0`.
+2. Verify `constant_time_eq(key_file.target_mac, cdg1_header.header_mac)` (fail immediately with `KeyFileMismatchError` if mismatched).
+3. Derive `KEK` using `cdg1_header.file_salt || cdg1_header.header_mac` and `key_salt`, then unwrap `FEK` with `aad = key_file_bytes[0..68]` (fail with `CorruptedHeaderError` if tag verification fails).
+4. Re-verify `compute_header_mac(FEK, cdg1_header.file_salt, raw_cdg1_header_without_mac) == cdg1_header.header_mac` in constant time, then derive `payload_key` and stream-decrypt the `CDG1` payload identically to passphrase decryption.
+
+> **Security Note**: Because `target_file_salt` is omitted from `.codogkey`, a middleman who intercepts only the key file cannot decrypt the wrapped `FEK` or recover any original passphrase/filename. However, because decryption requires no extra secret input beyond the ciphertext + key file pair, users should transmit the ciphertext and key file via separate channels.

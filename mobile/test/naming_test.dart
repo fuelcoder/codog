@@ -79,6 +79,11 @@ void main() {
 
       final removed = await repo.removeWord('disguise', 'my_mobile_word');
       expect(removed.allWords, isNot(contains('my_mobile_word')));
+
+      final deleted = await repo.deleteDictionary('disguise');
+      expect(deleted, isTrue);
+      final afterDelete = await repo.listDictionaries();
+      expect(afterDelete.map((d) => d.id), isNot(contains('disguise')));
     } finally {
       if (await tmp.exists()) await tmp.delete(recursive: true);
     }

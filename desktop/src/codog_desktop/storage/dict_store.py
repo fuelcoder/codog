@@ -54,11 +54,34 @@ class DictionaryStore:
         self.builtin_dir = builtin_dir or _builtin_dictionaries_dir()
         self.user_dir = (user_dir or default_user_data_dir()) / "dictionaries"
 
+    def _deleted_builtins_path(self) -> Path:
+        return self.user_dir / ".deleted_builtins.json"
+
+    def _load_deleted_builtins(self) -> set[str]:
+        path = self._deleted_builtins_path()
+        if not path.is_file():
+            return set()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return {str(x) for x in data}
+        except Exception:
+            pass
+        return set()
+
+    def _save_deleted_builtins(self, deleted: set[str]) -> None:
+        self.user_dir.mkdir(parents=True, exist_ok=True)
+        self._deleted_builtins_path().write_text(
+            json.dumps(sorted(deleted), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
     def list_dictionaries(self) -> list[DictionaryData]:
-        """Return all built-in (with user overrides if edited) + custom dictionaries."""
+        """Return all built-in (with user overrides if edited, minus deleted) + custom dictionaries."""
         items: list[DictionaryData] = []
         builtin_ids: set[str] = set()
         seen_ids: set[str] = set()
+        deleted_builtins = self._load_deleted_builtins()
 
         if self.builtin_dir.is_dir():
             for path in sorted(self.builtin_dir.glob("*.json")):
@@ -66,6 +89,8 @@ class DictionaryStore:
                 if base is None:
                     continue
                 builtin_ids.add(base.id)
+                if base.id in deleted_builtins:
+                    continue
                 override_path = self.user_dir / f"{base.id}.json"
                 if override_path.is_file():
                     overridden = self._load_json(override_path, is_builtin=True)
@@ -77,6 +102,8 @@ class DictionaryStore:
 
         if self.user_dir.is_dir():
             for path in sorted(self.user_dir.glob("*.json")):
+                if path.name.startswith("."):
+                    continue
                 loaded = self._load_json(path, is_builtin=False)
                 if loaded is not None and loaded.id not in builtin_ids and loaded.id not in seen_ids:
                     seen_ids.add(loaded.id)
@@ -248,15 +275,34 @@ class DictionaryStore:
             description=f"导入自 {src.name}",
         )
 
-    def delete_custom_dictionary(self, dict_id: str) -> bool:
-        """Delete a user custom dictionary by id."""
-        if not dict_id.startswith("custom_"):
-            return False
-        target = self.user_dir / f"{dict_id}.json"
-        if target.is_file():
-            target.unlink()
+    def delete_dictionary(self, dict_id: str) -> bool:
+        """Delete any dictionary (both built-in and custom)."""
+        target_file = self.user_dir / f"{dict_id}.json"
+        removed_file = False
+        if target_file.is_file():
+            target_file.unlink()
+            removed_file = True
+
+        # Check if dict_id belongs to a built-in dictionary; if so, record tombstone
+        is_builtin = False
+        if self.builtin_dir.is_dir():
+            for path in self.builtin_dir.glob("*.json"):
+                loaded = self._load_json(path, is_builtin=True)
+                if loaded is not None and loaded.id == dict_id:
+                    is_builtin = True
+                    break
+
+        if is_builtin:
+            deleted = self._load_deleted_builtins()
+            deleted.add(dict_id)
+            self._save_deleted_builtins(deleted)
             return True
-        return False
+
+        return removed_file
+
+    def delete_custom_dictionary(self, dict_id: str) -> bool:
+        """Delete a dictionary by id (kept for backward compatibility)."""
+        return self.delete_dictionary(dict_id)
 
     @staticmethod
     def _slugify(text: str) -> str:

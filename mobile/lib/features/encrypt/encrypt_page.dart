@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/crypto/cipher.dart';
 import '../../core/crypto/format.dart';
 import '../../core/crypto/isolate_runner.dart';
+import '../../core/crypto/kdf.dart';
 import '../../core/crypto/naming.dart';
 import '../../core/storage/dict_repository.dart';
 import '../../theme/codog_theme.dart';
@@ -61,6 +62,9 @@ class _EncryptPageState extends State<EncryptPage> {
   String? _statusText;
   StatusKind _statusKind = StatusKind.info;
   String? _lastOutputPath;
+  EncryptResult? _lastEncryptResult;
+  String? _lastKeyFilePath;
+  bool _exportingKey = false;
 
   @override
   void initState() {
@@ -78,12 +82,18 @@ class _EncryptPageState extends State<EncryptPage> {
 
   @override
   void dispose() {
+    _clearRetainedFek();
     _singleKeyCtrl.dispose();
     for (final c in _multiKeyCtrls) {
       c.dispose();
     }
     _outputNameCtrl.dispose();
     super.dispose();
+  }
+
+  void _clearRetainedFek() {
+    wipeBytes(_lastEncryptResult?.retainedFek);
+    _lastEncryptResult = null;
   }
 
   DictionaryData? get _currentDict {
@@ -118,11 +128,13 @@ class _EncryptPageState extends State<EncryptPage> {
     final size = await File(path).length();
     if (!mounted) return;
     setState(() {
+      _clearRetainedFek();
       _selectedPath = path;
       _selectedName = file.name;
       _selectedSize = size;
       _statusText = null;
       _lastOutputPath = null;
+      _lastKeyFilePath = null;
       if (_outputNameCtrl.text.trim().isEmpty) {
         _regenerateName();
       }
@@ -261,12 +273,17 @@ class _EncryptPageState extends State<EncryptPage> {
       argon2MKib: _securityLevel.memoryKib,
       argon2TCost: _securityLevel.iterations,
       argon2PCost: _securityLevel.parallelism,
+      retainFek: true,
+      storeExtension: true,
+      originalExtension: p.extension(_selectedName ?? _selectedPath!),
     );
 
+    _clearRetainedFek();
     setState(() {
       _busy = true;
       _progress = 0;
       _lastOutputPath = null;
+      _lastKeyFilePath = null;
       _statusText = '正在派生密钥并流式加密...';
       _statusKind = StatusKind.info;
     });
@@ -295,10 +312,11 @@ class _EncryptPageState extends State<EncryptPage> {
         _busy = false;
         _progress = 1.0;
         _lastOutputPath = result.outputPath;
+        _lastEncryptResult = result;
         _statusKind = StatusKind.success;
         _statusText =
             '加密成功！输出文件：${p.basename(result.outputPath)}（${formatBytes(result.outputBytes)}）\n'
-            '模式：$modeLabel$padLabel · 原始文件名与后缀已完全剥离';
+            '模式：$modeLabel$padLabel · 原后缀已加密保留，解密后自动还原';
         if (_namingMode != _NamingMode.manual) {
           _regenerateName();
         }
@@ -315,14 +333,105 @@ class _EncryptPageState extends State<EncryptPage> {
     }
   }
 
-  Future<void> _shareOutput() async {
-    if (_lastOutputPath == null) return;
+  Future<void> _shareFile(String path, BuildContext btnContext) async {
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(_lastOutputPath!)],
-        text: p.basename(_lastOutputPath!),
+        files: [XFile(path)],
+        text: p.basename(path),
+        sharePositionOrigin: shareOriginFromContext(btnContext),
       ),
     );
+  }
+
+  Future<void> _exportKeyFileDialog() async {
+    final res = _lastEncryptResult;
+    if (res == null || res.retainedFek == null || res.headerMac == null || res.fileSalt == null) {
+      _showToast('请先完成文件加密后再导出密钥文件');
+      return;
+    }
+
+    final baseName = p.basename(res.outputPath);
+    final defaultStem =
+        '${baseName.toLowerCase().endsWith('.codog') ? p.basenameWithoutExtension(baseName) : baseName}_key';
+    final nameCtrl = TextEditingController(text: defaultStem);
+    var hideExt = false;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('导出加密密钥文件', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '密钥文件已加密并绑定当前密文，导出与解密均无需口令；建议与密文分渠道发送。',
+                  style: TextStyle(color: CodogColors.textMuted, fontSize: 12.5, height: 1.4),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: InputDecoration(
+                    labelText: '密钥文件名（${hideExt ? "无后缀" : ".codogkey"}）',
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('隐藏后缀', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                  value: hideExt,
+                  activeThumbColor: CodogColors.primary,
+                  onChanged: (v) => setDlgState(() => hideExt = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('导出'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final stem = nameCtrl.text.trim().isEmpty ? defaultStem : nameCtrl.text.trim();
+    nameCtrl.dispose();
+
+    if (confirmed != true) return;
+
+    setState(() => _exportingKey = true);
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final outDir = Directory(p.join(docsDir.path, 'codog_output'));
+      await outDir.create(recursive: true);
+      final outPath = await resolveUniqueOutputPath(
+        outDir.path,
+        stem,
+        extension: hideExt ? '' : 'codogkey',
+      );
+      final saved = await CryptoIsolateRunner.runExportKeyFile(
+        outputPath: outPath,
+        fek: res.retainedFek!,
+        targetHeaderMac: res.headerMac!,
+        targetFileSalt: res.fileSalt!,
+      );
+      if (!mounted) return;
+      setState(() {
+        _lastKeyFilePath = saved;
+      });
+      _showToast('密钥文件已生成：${p.basename(saved)}');
+    } catch (err) {
+      if (!mounted) return;
+      _showToast('导出失败：$err');
+    } finally {
+      if (mounted) setState(() => _exportingKey = false);
+    }
   }
 
   void _showToast(String msg) {
@@ -337,8 +446,7 @@ class _EncryptPageState extends State<EncryptPage> {
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+    return CodogResponsiveListView(
       children: [
         // Card 1: File
         CodogCard(
@@ -611,10 +719,32 @@ class _EncryptPageState extends State<EncryptPage> {
         ],
         if (_lastOutputPath != null) ...[
           const SizedBox(height: 10),
-          OutlinedButton.icon(
-            onPressed: _shareOutput,
-            icon: const Icon(Icons.ios_share_rounded, size: 18),
-            label: const Text('导出 / 保存到文件 / 分享密文'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Builder(
+                builder: (btnCtx) => OutlinedButton.icon(
+                  onPressed: () => _shareFile(_lastOutputPath!, btnCtx),
+                  icon: const Icon(Icons.ios_share_rounded, size: 18),
+                  label: const Text('导出 / 分享密文'),
+                ),
+              ),
+              if (_lastEncryptResult?.retainedFek != null)
+                OutlinedButton.icon(
+                  onPressed: _exportingKey ? null : _exportKeyFileDialog,
+                  icon: const Icon(Icons.vpn_key_rounded, size: 18),
+                  label: Text(_exportingKey ? '正在生成密钥文件...' : '导出密钥文件'),
+                ),
+              if (_lastKeyFilePath != null)
+                Builder(
+                  builder: (btnCtx) => OutlinedButton.icon(
+                    onPressed: () => _shareFile(_lastKeyFilePath!, btnCtx),
+                    icon: const Icon(Icons.ios_share_rounded, size: 18),
+                    label: Text('分享密钥文件 (${p.basename(_lastKeyFilePath!)})'),
+                  ),
+                ),
+            ],
           ),
         ],
       ],

@@ -15,6 +15,7 @@ from .errors import (
     CorruptedHeaderError,
     InvalidConfigError,
     InvalidFormatError,
+    KeyFileMismatchError,
     TamperedHeaderError,
     TamperedPayloadError,
     TruncatedFileError,
@@ -45,6 +46,14 @@ from .naming import (
     resolve_unique_output_path,
     sanitize_filename,
 )
+from .keyfile import (
+    KEYFILE_MAGIC,
+    KEYFILE_TOTAL_SIZE,
+    KeyFileInspectInfo,
+    export_key_file,
+    inspect_key_file,
+)
+from .kdf import wipe_bytearray
 
 __all__ = [
     "MAGIC",
@@ -70,6 +79,7 @@ __all__ = [
     "UnsupportedVersionError",
     "CorruptedHeaderError",
     "InvalidConfigError",
+    "KeyFileMismatchError",
     "WrongKeyError",
     "TamperedHeaderError",
     "TamperedPayloadError",
@@ -84,4 +94,10 @@ __all__ = [
     "sanitize_filename",
     "normalize_extension",
     "resolve_unique_output_path",
+    "KEYFILE_MAGIC",
+    "KEYFILE_TOTAL_SIZE",
+    "KeyFileInspectInfo",
+    "export_key_file",
+    "inspect_key_file",
+    "wipe_bytearray",
 ]

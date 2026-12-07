@@ -9,7 +9,8 @@ const int kCodogVersion = 1;
 
 const int kFlagNone = 0x00;
 const int kFlagPadded = 0x01;
-const int kAllowedFlagsMask = kFlagPadded;
+const int kFlagHasExt = 0x02;
+const int kAllowedFlagsMask = kFlagPadded | kFlagHasExt;
 
 const int kMinKeysOr = 1;
 const int kMinKeysAnd = 2;
@@ -129,6 +130,7 @@ class CodogHeader {
 
   int get slotCount => slots.length;
   bool get isPadded => (flags & kFlagPadded) != 0;
+  bool get hasExt => (flags & kFlagHasExt) != 0;
   int get totalSize => kPrefixSize + kSlotSize * slotCount + kHeaderMacLen;
 }
 
@@ -144,6 +146,8 @@ class FileInspectInfo {
   final int chunkSize;
   final int headerSize;
   final int fileSize;
+  final Uint8List headerMac;
+  final bool hasExt;
 
   const FileInspectInfo({
     required this.version,
@@ -157,6 +161,8 @@ class FileInspectInfo {
     required this.chunkSize,
     required this.headerSize,
     required this.fileSize,
+    required this.headerMac,
+    this.hasExt = false,
   });
 }
 

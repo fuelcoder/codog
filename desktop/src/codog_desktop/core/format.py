@@ -19,7 +19,8 @@ VERSION = 1
 
 FLAG_NONE = 0x00
 FLAG_PADDED = 0x01
-ALLOWED_FLAGS_MASK = FLAG_PADDED
+FLAG_HAS_EXT = 0x02
+ALLOWED_FLAGS_MASK = FLAG_PADDED | FLAG_HAS_EXT
 
 MIN_KEYS_OR = 1
 MIN_KEYS_AND = 2
@@ -125,6 +126,10 @@ class Header:
         return bool(self.flags & FLAG_PADDED)
 
     @property
+    def has_ext(self) -> bool:
+        return bool(self.flags & FLAG_HAS_EXT)
+
+    @property
     def total_size(self) -> int:
         return PREFIX_SIZE + SLOT_SIZE * self.slot_count + HEADER_MAC_LEN
 
@@ -170,6 +175,8 @@ class FileInspectInfo:
     chunk_size: int
     header_size: int
     file_size: int
+    header_mac: bytes = b""
+    has_ext: bool = False
 
 
 def validate_header_params(

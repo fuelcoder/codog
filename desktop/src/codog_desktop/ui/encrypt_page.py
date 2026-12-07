@@ -33,10 +33,12 @@ from ..core import (
     EncryptResult,
     KeyMode,
     SecurityLevel,
+    export_key_file,
     generate_dictionary_name,
     generate_random_name,
     resolve_unique_output_path,
     sanitize_filename,
+    wipe_bytearray,
 )
 from ..core.format import MAX_KEYS
 from ..storage import DictionaryStore
@@ -97,6 +99,76 @@ class WordPickerDialog(QDialog):
         self.accept()
 
 
+class ExportKeyFileDialog(QDialog):
+    """Modal dialog to export a passphrase-free AEAD-encrypted CDGK v1 key file."""
+
+    def __init__(self, default_dir: Path, default_stem: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("导出加密密钥文件")
+        self.resize(480, 225)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+
+        hint = QLabel(
+            "密钥文件采用独立加密并绑定当前密文（不含原密码与文件名），导出与解密均无需额外口令；建议与密文分开渠道发送。"
+        )
+        hint.setObjectName("mutedText")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
+        name_lbl = QLabel("文件名：")
+        name_lbl.setObjectName("mutedText")
+        name_row.addWidget(name_lbl)
+        self.name_edit = QLineEdit(default_stem)
+        self.name_edit.setPlaceholderText("密钥文件名（不含后缀）")
+        name_row.addWidget(self.name_edit, 1)
+        self.ext_badge = QLabel(".codogkey")
+        self.ext_badge.setStyleSheet(
+            "background-color: #EAF4FF; color: #2672D9; border-radius: 10px; "
+            "padding: 5px 10px; font-size: 11.5px; font-weight: 700;"
+        )
+        name_row.addWidget(self.ext_badge)
+        layout.addLayout(name_row)
+
+        self.hide_ext_cb = SmoothCheckBox("隐藏密钥文件后缀（不勾选默认保存为 .codogkey）")
+        self.hide_ext_cb.setChecked(False)
+        self.hide_ext_cb.toggled.connect(
+            lambda checked: self.ext_badge.setText("已隐藏后缀" if checked else ".codogkey")
+        )
+        layout.addWidget(self.hide_ext_cb)
+
+        dir_row = QHBoxLayout()
+        dir_row.setSpacing(8)
+        dir_lbl = QLabel("保存目录：")
+        dir_lbl.setObjectName("mutedText")
+        dir_row.addWidget(dir_lbl)
+        self.dir_edit = QLineEdit(str(default_dir))
+        self.dir_edit.setReadOnly(True)
+        dir_row.addWidget(self.dir_edit, 1)
+        browse_btn = QPushButton("更改目录")
+        browse_btn.clicked.connect(self._browse_dir)
+        dir_row.addWidget(browse_btn)
+        layout.addLayout(dir_row)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("导出密钥文件")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _browse_dir(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "选择密钥文件保存目录", self.dir_edit.text())
+        if folder:
+            self.dir_edit.setText(folder)
+
+
 class EncryptPage(QWidget):
     """Rounded pastel encryption workflow view."""
 
@@ -107,6 +179,7 @@ class EncryptPage(QWidget):
         self._multi_key_rows: list[KeyRowWidget] = []
         self._worker: EncryptWorker | None = None
         self._last_output: Path | None = None
+        self._last_encrypt_result: EncryptResult | None = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -359,6 +432,12 @@ class EncryptPage(QWidget):
         self._cancel_btn.clicked.connect(self._cancel_encrypt)
         action_row.addWidget(self._cancel_btn)
 
+        self._export_key_btn = QPushButton("导出密钥文件")
+        self._export_key_btn.setObjectName("softAccentBtn")
+        self._export_key_btn.setVisible(False)
+        self._export_key_btn.clicked.connect(self._export_key_file)
+        action_row.addWidget(self._export_key_btn)
+
         self._reveal_btn = QPushButton("在文件管理器中显示")
         self._reveal_btn.setObjectName("softAccentBtn")
         self._reveal_btn.setVisible(False)
@@ -426,7 +505,9 @@ class EncryptPage(QWidget):
             self._dir_edit.setText(str(p.parent))
         if not self._name_edit.text().strip():
             self._regenerate_name()
+        self._clear_retained_fek()
         self._reveal_btn.setVisible(False)
+        self._export_key_btn.setVisible(False)
         self._status_lbl.setVisible(False)
 
     def _on_key_scope_changed(self, scope: str) -> None:
@@ -602,13 +683,17 @@ class EncryptPage(QWidget):
             argon2_m_kib=m_kib,
             argon2_t_cost=t_cost,
             argon2_p_cost=p_cost,
+            retain_fek=True,
+            store_extension=True,
         )
 
+        self._clear_retained_fek()
         self._set_busy(True)
         self._progress.setRange(0, 100)
         self._progress.setValue(0)
         self._set_status("正在派生密钥并流式加密...", "badgeInfo")
         self._reveal_btn.setVisible(False)
+        self._export_key_btn.setVisible(False)
 
         self._worker = EncryptWorker(src, output_path, options)
         self._worker.progress.connect(self._on_progress)
@@ -631,7 +716,9 @@ class EncryptPage(QWidget):
         self._set_busy(False)
         self._progress.setValue(100)
         self._last_output = result.output_path
+        self._last_encrypt_result = result
         self._reveal_btn.setVisible(True)
+        self._export_key_btn.setVisible(result.retained_fek is not None)
         if result.key_count == 1:
             mode_text = "单密钥模式"
         elif result.key_mode == KeyMode.AND:
@@ -641,7 +728,7 @@ class EncryptPage(QWidget):
         pad_text = " · 已随机填充体积" if result.is_padded else ""
         self._set_status(
             f"加密成功！输出文件：{result.output_path.name}（{format_bytes(result.output_bytes)}）\n"
-            f"模式：{mode_text}{pad_text} · 原始文件名与后缀已完全剥离",
+            f"模式：{mode_text}{pad_text} · 原后缀已加密保留，解密后自动还原",
             "badgeSuccess",
         )
         if self._naming_seg.value != "manual":
@@ -657,6 +744,49 @@ class EncryptPage(QWidget):
         self._status_lbl.setVisible(True)
         self._status_lbl.style().unpolish(self._status_lbl)
         self._status_lbl.style().polish(self._status_lbl)
+
+    def _clear_retained_fek(self) -> None:
+        if self._last_encrypt_result is not None:
+            wipe_bytearray(self._last_encrypt_result.retained_fek)
+            self._last_encrypt_result = None
+
+    def _export_key_file(self) -> None:
+        res = self._last_encrypt_result
+        if res is None or res.retained_fek is None:
+            QMessageBox.warning(self, "无法导出", "请先完成文件加密后再导出密钥文件。")
+            return
+
+        default_stem = f"{res.output_path.stem if res.output_path.suffix else res.output_path.name}_key"
+        dlg = ExportKeyFileDialog(res.output_path.parent, default_stem, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        out_dir = Path(dlg.dir_edit.text().strip() or str(res.output_path.parent))
+        stem = dlg.name_edit.text().strip() or default_stem
+        ext = "" if dlg.hide_ext_cb.isChecked() else "codogkey"
+        key_path = resolve_unique_output_path(out_dir, stem, extension=ext)
+
+        try:
+            saved = export_key_file(
+                output_path=key_path,
+                fek=res.retained_fek,
+                target_header_mac=res.header_mac,
+                target_file_salt=res.file_salt,
+            )
+            reply = QMessageBox.information(
+                self,
+                "导出成功",
+                f"加密密钥文件已导出：\n{saved.name}\n\n解密方导入该密钥文件即可直接解密对应密文，建议与密文分渠道传输。",
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Open,
+            )
+            if reply == QMessageBox.StandardButton.Open:
+                reveal_in_file_manager(saved)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "导出失败", str(exc))
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001
+        self._clear_retained_fek()
+        super().closeEvent(event)
 
     def _set_busy(self, busy: bool) -> None:
         self._encrypt_btn.setEnabled(not busy)

@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'cipher.dart';
 import 'errors.dart';
 import 'format.dart';
+import 'keyfile.dart';
 
 /// Handle returned by [CryptoIsolateRunner] allowing cooperative cancellation.
 class CryptoTaskHandle<T> {
@@ -55,6 +57,12 @@ class CryptoIsolateRunner {
                 keyMode: KeyMode.fromCode(message['keyMode']! as int),
                 keyCount: message['keyCount']! as int,
                 isPadded: message['isPadded']! as bool,
+                headerMac: message['headerMac'] as Uint8List?,
+                fileSalt: message['fileSalt'] as Uint8List?,
+                argon2MKib: message['argon2MKib']! as int,
+                argon2TCost: message['argon2TCost']! as int,
+                argon2PCost: message['argon2PCost']! as int,
+                retainedFek: message['retainedFek'] as Uint8List?,
               ),
             );
           }
@@ -80,6 +88,9 @@ class CryptoIsolateRunner {
         'argon2TCost': options.argon2TCost,
         'argon2PCost': options.argon2PCost,
         'chunkSize': options.chunkSize,
+        'retainFek': options.retainFek,
+        'storeExtension': options.storeExtension,
+        'originalExtension': options.originalExtension,
       },
     ).catchError((Object err) {
       receivePort.close();
@@ -131,6 +142,7 @@ class CryptoIsolateRunner {
                 outputBytes: message['outputBytes']! as int,
                 keyMode: KeyMode.fromCode(message['keyMode']! as int),
                 keyCount: message['keyCount']! as int,
+                recoveredExtension: message['recoveredExtension'] as String?,
               ),
             );
           }
@@ -150,6 +162,8 @@ class CryptoIsolateRunner {
         'inputPath': inputPath,
         'outputPath': outputPath,
         'keys': options.keys,
+        'keyFilePath': options.keyFilePath,
+        'autoRestoreExtension': options.autoRestoreExtension,
       },
     ).catchError((Object err) {
       receivePort.close();
@@ -160,6 +174,25 @@ class CryptoIsolateRunner {
     });
 
     return CryptoTaskHandle(future: completer.future, cancel: cancel);
+  }
+
+  static Future<String> runExportKeyFile({
+    required String outputPath,
+    required Uint8List fek,
+    required Uint8List targetHeaderMac,
+    required Uint8List targetFileSalt,
+  }) {
+    final fekCopy = Uint8List.fromList(fek);
+    final macCopy = Uint8List.fromList(targetHeaderMac);
+    final saltCopy = Uint8List.fromList(targetFileSalt);
+    return Isolate.run(
+      () => exportKeyFile(
+        outputPath: outputPath,
+        fek: fekCopy,
+        targetHeaderMac: macCopy,
+        targetFileSalt: saltCopy,
+      ),
+    );
   }
 }
 
@@ -184,6 +217,9 @@ Future<void> _encryptEntry(Map<String, Object?> args) async {
         argon2TCost: args['argon2TCost']! as int,
         argon2PCost: args['argon2PCost']! as int,
         chunkSize: args['chunkSize']! as int,
+        retainFek: args['retainFek']! as bool,
+        storeExtension: args['storeExtension']! as bool,
+        originalExtension: args['originalExtension'] as String?,
       ),
       onProgress: (done, total) => sendPort.send({
         'type': 'progress',
@@ -200,6 +236,12 @@ Future<void> _encryptEntry(Map<String, Object?> args) async {
       'keyMode': res.keyMode.code,
       'keyCount': res.keyCount,
       'isPadded': res.isPadded,
+      'headerMac': res.headerMac,
+      'fileSalt': res.fileSalt,
+      'argon2MKib': res.argon2MKib,
+      'argon2TCost': res.argon2TCost,
+      'argon2PCost': res.argon2PCost,
+      'retainedFek': res.retainedFek,
     });
   } catch (err) {
     sendPort.send({'type': 'err', 'message': err.toString()});
@@ -221,7 +263,11 @@ Future<void> _decryptEntry(Map<String, Object?> args) async {
     final res = await decryptFile(
       args['inputPath']! as String,
       args['outputPath']! as String,
-      DecryptOptions(keys: (args['keys']! as List).cast<String>()),
+      DecryptOptions(
+        keys: (args['keys']! as List).cast<String>(),
+        keyFilePath: args['keyFilePath'] as String?,
+        autoRestoreExtension: (args['autoRestoreExtension'] as bool?) ?? false,
+      ),
       onProgress: (done, total) => sendPort.send({
         'type': 'progress',
         'done': done,
@@ -236,6 +282,7 @@ Future<void> _decryptEntry(Map<String, Object?> args) async {
       'outputBytes': res.outputBytes,
       'keyMode': res.keyMode.code,
       'keyCount': res.keyCount,
+      'recoveredExtension': res.recoveredExtension,
     });
   } catch (err) {
     sendPort.send({'type': 'err', 'message': err.toString()});

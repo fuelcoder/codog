@@ -92,8 +92,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "codog",
             "CFBundleDisplayName": "codog",
-            "CFBundleShortVersionString": "beta.1",
-            "CFBundleVersion": "1",
+            "CFBundleShortVersionString": "beta.2",
+            "CFBundleVersion": "2",
             "NSHighResolutionCapable": True,
         },
     )

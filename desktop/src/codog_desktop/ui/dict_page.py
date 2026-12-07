@@ -122,7 +122,7 @@ class DictionaryPage(QWidget):
         create_btn.clicked.connect(self._create_dict)
         bar.addWidget(create_btn)
 
-        self._delete_btn = QPushButton("删除选中自定义词库")
+        self._delete_btn = QPushButton("删除选中词库")
         self._delete_btn.setObjectName("dangerBtn")
         self._delete_btn.setEnabled(False)
         self._delete_btn.clicked.connect(self._delete_dict)
@@ -199,16 +199,20 @@ class DictionaryPage(QWidget):
                 restore_row = idx
         if self._dictionaries:
             self._dict_list.setCurrentRow(restore_row)
+        else:
+            self._on_select_dict(-1)
 
     def _on_select_dict(self, row: int) -> None:
         if not (0 <= row < len(self._dictionaries)):
             self._current = None
             self._delete_btn.setEnabled(False)
             self._add_word_btn.setEnabled(False)
+            self._detail_title.setText("暂无词库")
+            self._words_list.clear()
             return
         d = self._dictionaries[row]
         self._current = d
-        self._delete_btn.setEnabled(not d.is_builtin)
+        self._delete_btn.setEnabled(True)
         self._add_word_btn.setEnabled(True)
         self._detail_title.setText(f"{d.name}  ({len(d.all_words)} 个词条)")
         self._refresh_word_list()
@@ -293,15 +297,16 @@ class DictionaryPage(QWidget):
             QMessageBox.warning(self, "创建失败", str(exc))
 
     def _delete_dict(self) -> None:
-        if self._current is None or self._current.is_builtin:
+        if self._current is None:
             return
         reply = QMessageBox.question(
             self,
             "确认删除",
-            f"确定删除自定义词库「{self._current.name}」吗？",
+            f"确定删除词库「{self._current.name}」吗？",
         )
         if reply != QMessageBox.StandardButton.Yes:
             return
-        if self._store.delete_custom_dictionary(self._current.id):
+        if self._store.delete_dictionary(self._current.id):
+            self._current = None
             self.reload()
             self.dictionaries_changed.emit()

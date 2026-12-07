@@ -27,6 +27,10 @@ class WrongKeyException extends CodogException {
   const WrongKeyException(super.message);
 }
 
+class KeyFileMismatchException extends CodogException {
+  const KeyFileMismatchException(super.message);
+}
+
 class TamperedHeaderException extends CodogException {
   const TamperedHeaderException(super.message);
 }

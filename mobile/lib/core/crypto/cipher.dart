@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -8,9 +9,12 @@ import 'package:path/path.dart' as p;
 import 'errors.dart';
 import 'format.dart';
 import 'kdf.dart';
+import 'keyfile.dart';
+import 'naming.dart';
 
 const int kMinPadBytes = 128;
 const int kMaxPadBytes = 4096;
+const int kMaxExtBytes = 32;
 
 typedef ProgressCallback = void Function(int processed, int total);
 typedef CancelCheck = bool Function();
@@ -23,6 +27,9 @@ class EncryptOptions {
   final int argon2TCost;
   final int argon2PCost;
   final int chunkSize;
+  final bool retainFek;
+  final bool storeExtension;
+  final String? originalExtension;
 
   const EncryptOptions({
     required this.keys,
@@ -32,6 +39,9 @@ class EncryptOptions {
     this.argon2TCost = kDefaultArgon2TCost,
     this.argon2PCost = kDefaultArgon2PCost,
     this.chunkSize = kDefaultChunkSize,
+    this.retainFek = false,
+    this.storeExtension = true,
+    this.originalExtension,
   });
 }
 
@@ -42,6 +52,12 @@ class EncryptResult {
   final KeyMode keyMode;
   final int keyCount;
   final bool isPadded;
+  final Uint8List? headerMac;
+  final Uint8List? fileSalt;
+  final int argon2MKib;
+  final int argon2TCost;
+  final int argon2PCost;
+  final Uint8List? retainedFek;
 
   const EncryptResult({
     required this.outputPath,
@@ -50,13 +66,25 @@ class EncryptResult {
     required this.keyMode,
     required this.keyCount,
     required this.isPadded,
+    this.headerMac,
+    this.fileSalt,
+    this.argon2MKib = kDefaultArgon2MKib,
+    this.argon2TCost = kDefaultArgon2TCost,
+    this.argon2PCost = kDefaultArgon2PCost,
+    this.retainedFek,
   });
 }
 
 class DecryptOptions {
   final List<String> keys;
+  final String? keyFilePath;
+  final bool autoRestoreExtension;
 
-  const DecryptOptions({required this.keys});
+  const DecryptOptions({
+    this.keys = const [],
+    this.keyFilePath,
+    this.autoRestoreExtension = false,
+  });
 }
 
 class DecryptResult {
@@ -65,6 +93,7 @@ class DecryptResult {
   final int outputBytes;
   final KeyMode keyMode;
   final int keyCount;
+  final String? recoveredExtension;
 
   const DecryptResult({
     required this.outputPath,
@@ -72,6 +101,7 @@ class DecryptResult {
     required this.outputBytes,
     required this.keyMode,
     required this.keyCount,
+    this.recoveredExtension,
   });
 }
 
@@ -95,11 +125,26 @@ Uint8List _concat(Uint8List a, Uint8List b) {
   return out;
 }
 
-Uint8List _makePadTail(int chunkSize) {
-  final maxPad = min(kMaxPadBytes, chunkSize - 2);
-  final padLen = _padRng.nextInt(maxPad - kMinPadBytes + 1) + kMinPadBytes;
+Uint8List _encodeExtPrefix(String ext) {
+  var cleaned = normalizeExtension(ext);
+  while (utf8.encode(cleaned).length > kMaxExtBytes) {
+    cleaned = cleaned.substring(0, cleaned.length - 1);
+  }
+  final raw = utf8.encode(cleaned);
+  final out = Uint8List(1 + raw.length);
+  out[0] = raw.length;
+  out.setRange(1, 1 + raw.length, raw);
+  return out;
+}
+
+Uint8List _makePadTail(int maxAvail) {
+  final maxPad = min(kMaxPadBytes, maxAvail);
+  final minPad = maxPad >= kMinPadBytes ? kMinPadBytes : 0;
+  final padLen = _padRng.nextInt(maxPad - minPad + 1) + minPad;
   final out = Uint8List(padLen + 2);
-  out.setRange(0, padLen, randomBytes(padLen));
+  if (padLen > 0) {
+    out.setRange(0, padLen, randomBytes(padLen));
+  }
   final bd = ByteData.sublistView(out, padLen);
   bd.setUint16(0, padLen, Endian.little);
   return out;
@@ -149,6 +194,8 @@ Future<FileInspectInfo> inspectFile(String filePath) async {
       chunkSize: h.chunkSize,
       headerSize: h.totalSize,
       fileSize: fileSize,
+      headerMac: h.headerMac,
+      hasExt: h.hasExt,
     );
   } finally {
     await raf.close();
@@ -175,7 +222,13 @@ Future<EncryptResult> encryptFile(
   final encodedKeys = validateKeysForEncrypt(options.keys, options.keyMode);
   final keyCount = encodedKeys.length;
   final slotCount = options.keyMode == KeyMode.or ? keyCount : 1;
-  final flags = options.enablePadding ? kFlagPadded : kFlagNone;
+  var flags = options.enablePadding ? kFlagPadded : kFlagNone;
+  var extPrefix = Uint8List(0);
+  if (options.storeExtension) {
+    flags |= kFlagHasExt;
+    final rawExt = options.originalExtension ?? p.extension(src.path);
+    extPrefix = _encodeExtPrefix(rawExt);
+  }
 
   validateHeaderParams(
     keyMode: options.keyMode,
@@ -191,6 +244,13 @@ Future<EncryptResult> encryptFile(
 
   await dst.parent.create(recursive: true);
   final inputSize = await src.length();
+  final streamSize = extPrefix.length + inputSize;
+  var chunkSize = options.chunkSize;
+  if (options.enablePadding && streamSize > 0) {
+    while ((streamSize % chunkSize) == chunkSize - 1) {
+      chunkSize = (chunkSize + 4096 <= kMaxChunkSize) ? chunkSize + 4096 : chunkSize - 1;
+    }
+  }
   onProgress?.call(0, inputSize);
   _checkCancel(isCancelled);
 
@@ -209,7 +269,7 @@ Future<EncryptResult> encryptFile(
       argon2MKib: options.argon2MKib,
       argon2TCost: options.argon2TCost,
       argon2PCost: options.argon2PCost,
-      chunkSize: options.chunkSize,
+      chunkSize: chunkSize,
       fileSalt: fileSalt,
       payloadNoncePfx: payloadNoncePfx,
       slotCount: slotCount,
@@ -237,7 +297,6 @@ Future<EncryptResult> encryptFile(
 
     final aead = Chacha20.poly1305Aead();
     final secretKey = SecretKey(payloadKey);
-    final chunkSize = options.chunkSize;
     tmpPath = _makeTempPath(outputPath);
 
     Future<Uint8List> encryptChunk(int chunkIdx, bool isFinal, Uint8List pt) {
@@ -262,10 +321,11 @@ Future<EncryptResult> encryptFile(
       await fout.writeFrom(rawHeaderWithoutMac);
       await fout.writeFrom(headerMac);
 
-      var buf = await readExactOrEof(fin, chunkSize);
+      final firstFilePart = await readExactOrEof(fin, chunkSize - extPrefix.length);
+      var buf = extPrefix.isEmpty ? firstFilePart : _concat(extPrefix, firstFilePart);
       if (buf.isEmpty) {
         _checkCancel(isCancelled);
-        final pt = options.enablePadding ? _makePadTail(chunkSize) : Uint8List(0);
+        final pt = options.enablePadding ? _makePadTail(chunkSize - 2) : Uint8List(0);
         await fout.writeFrom(await encryptChunk(0, true, pt));
       } else {
         while (true) {
@@ -273,26 +333,27 @@ Future<EncryptResult> encryptFile(
           final lookahead = await readExactOrEof(fin, 1);
           if (lookahead.isNotEmpty) {
             await fout.writeFrom(await encryptChunk(chunkIdx, false, buf));
-            processed += buf.length;
-            onProgress?.call(processed, inputSize);
+            final fileBytes = buf.length - (chunkIdx == 0 ? extPrefix.length : 0);
+            processed += max(0, fileBytes);
+            onProgress?.call(min(processed, inputSize), inputSize);
             chunkIdx++;
             final rest = await readExactOrEof(fin, chunkSize - 1);
             buf = _concat(lookahead, rest);
           } else {
             if (!options.enablePadding) {
               await fout.writeFrom(await encryptChunk(chunkIdx, true, buf));
+            } else if (buf.length == chunkSize) {
+              await fout.writeFrom(await encryptChunk(chunkIdx, false, buf));
+              chunkIdx++;
+              await fout.writeFrom(await encryptChunk(chunkIdx, true, _makePadTail(chunkSize - 2)));
             } else {
-              final padTail = _makePadTail(chunkSize);
-              if (buf.length + padTail.length <= chunkSize) {
-                await fout.writeFrom(await encryptChunk(chunkIdx, true, _concat(buf, padTail)));
-              } else {
-                await fout.writeFrom(await encryptChunk(chunkIdx, false, buf));
-                chunkIdx++;
-                await fout.writeFrom(await encryptChunk(chunkIdx, true, padTail));
-              }
+              final avail = chunkSize - buf.length - 2;
+              final padTail = _makePadTail(avail);
+              await fout.writeFrom(await encryptChunk(chunkIdx, true, _concat(buf, padTail)));
             }
-            processed += buf.length;
-            onProgress?.call(processed, inputSize);
+            final fileBytes = buf.length - (chunkIdx == 0 ? extPrefix.length : 0);
+            processed += max(0, fileBytes);
+            onProgress?.call(min(processed, inputSize), inputSize);
             break;
           }
         }
@@ -309,6 +370,7 @@ Future<EncryptResult> encryptFile(
     await File(tmpPath).rename(dst.path);
     tmpPath = null;
     final outputSize = await dst.length();
+    final retainedFek = options.retainFek ? Uint8List.fromList(fek) : null;
 
     return EncryptResult(
       outputPath: dst.path,
@@ -317,6 +379,12 @@ Future<EncryptResult> encryptFile(
       keyMode: options.keyMode,
       keyCount: keyCount,
       isPadded: options.enablePadding,
+      headerMac: headerMac,
+      fileSalt: fileSalt,
+      argon2MKib: options.argon2MKib,
+      argon2TCost: options.argon2TCost,
+      argon2PCost: options.argon2PCost,
+      retainedFek: retainedFek,
     );
   } catch (_) {
     await _cleanupFile(tmpPath);
@@ -357,18 +425,35 @@ Future<DecryptResult> decryptFile(
     RandomAccessFile? fout;
     late CodogHeader header;
     var outputBytes = 0;
+    String? recoveredExt;
 
     try {
       final parsed = await readHeader(fin);
       header = parsed.header;
-      final encodedKeys = validateKeysForDecrypt(options.keys, header);
 
       _checkCancel(isCancelled);
-      fek = await unwrapFek(
-        header: header,
-        rawHeaderWithoutMac: parsed.rawHeaderWithoutMac,
-        encodedKeys: encodedKeys,
-      );
+      if (options.keyFilePath != null) {
+        fek = await unwrapFekFromKeyFile(
+          keyFilePath: options.keyFilePath!,
+          expectedTargetMac: header.headerMac,
+          targetFileSalt: header.fileSalt,
+        );
+        final expectedMac = await computeHeaderMac(
+          fek,
+          header.fileSalt,
+          parsed.rawHeaderWithoutMac,
+        );
+        if (!constantTimeEquals(expectedMac, header.headerMac)) {
+          throw const TamperedHeaderException('文件头完整性校验失败（文件可能已被篡改）');
+        }
+      } else {
+        final encodedKeys = validateKeysForDecrypt(options.keys, header);
+        fek = await unwrapFek(
+          header: header,
+          rawHeaderWithoutMac: parsed.rawHeaderWithoutMac,
+          encodedKeys: encodedKeys,
+        );
+      }
       payloadKey = await derivePayloadKey(fek, header.headerMac);
 
       final aead = Chacha20.poly1305Aead();
@@ -426,6 +511,23 @@ Future<DecryptResult> decryptFile(
           pt = Uint8List.sublistView(pt, 0, pt.length - 2 - padLen);
         }
 
+        if (chunkIdx == 0 && header.hasExt) {
+          if (pt.isEmpty) {
+            throw const TamperedPayloadException('加密后缀元数据缺失');
+          }
+          final extLen = pt[0];
+          if (extLen > kMaxExtBytes || 1 + extLen > pt.length) {
+            throw const TamperedPayloadException('加密后缀元数据长度非法');
+          }
+          try {
+            final rawExt = utf8.decode(Uint8List.sublistView(pt, 1, 1 + extLen));
+            recoveredExt = normalizeExtension(rawExt);
+          } catch (_) {
+            throw const TamperedPayloadException('加密后缀元数据已损坏');
+          }
+          pt = Uint8List.sublistView(pt, 1 + extLen);
+        }
+
         if (pt.isNotEmpty) {
           await fout.writeFrom(pt);
           outputBytes += pt.length;
@@ -447,18 +549,34 @@ Future<DecryptResult> decryptFile(
       await fout?.close();
     }
 
-    if (await dst.exists()) {
-      await dst.delete();
+    var finalDst = dst;
+    if (options.autoRestoreExtension && recoveredExt != null && recoveredExt.isNotEmpty) {
+      final dstName = p.basename(dst.path);
+      if (!dstName.toLowerCase().endsWith('.${recoveredExt.toLowerCase()}')) {
+        final candidate = await resolveUniqueOutputPath(
+          p.dirname(dst.path),
+          dstName,
+          extension: recoveredExt,
+        );
+        if (p.canonicalize(candidate) != p.canonicalize(src.path)) {
+          finalDst = File(candidate);
+        }
+      }
     }
-    await File(tmpPath).rename(dst.path);
+
+    if (await finalDst.exists()) {
+      await finalDst.delete();
+    }
+    await File(tmpPath).rename(finalDst.path);
     tmpPath = null;
 
     return DecryptResult(
-      outputPath: dst.path,
+      outputPath: finalDst.path,
       inputBytes: inputSize,
       outputBytes: outputBytes,
       keyMode: header.keyMode,
       keyCount: header.keyCount,
+      recoveredExtension: recoveredExt,
     );
   } catch (_) {
     await _cleanupFile(tmpPath);

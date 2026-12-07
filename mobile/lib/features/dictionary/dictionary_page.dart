@@ -185,8 +185,25 @@ class _DictionaryPageState extends State<DictionaryPage> {
 
   Future<void> _deleteCurrent() async {
     final d = _current;
-    if (d == null || d.isBuiltin) return;
-    final ok = await widget.dictRepo.deleteCustomDictionary(d.id);
+    if (d == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('确认删除', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: Text('确定删除词库「${d.name}」吗？'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: CodogColors.errorText),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final ok = await widget.dictRepo.deleteDictionary(d.id);
     if (ok) {
       await _reload();
       widget.onChanged();
@@ -214,8 +231,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
             .where((w) => _query.isEmpty || w.toLowerCase().contains(_query.toLowerCase()))
             .toList();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+    return CodogResponsiveListView(
       children: [
         Wrap(
           spacing: 8,
@@ -231,7 +247,7 @@ class _DictionaryPageState extends State<DictionaryPage> {
               icon: const Icon(Icons.add_rounded, size: 18),
               label: const Text('新建词库'),
             ),
-            if (current != null && !current.isBuiltin)
+            if (current != null)
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: CodogColors.errorText,
@@ -247,26 +263,31 @@ class _DictionaryPageState extends State<DictionaryPage> {
         const SizedBox(height: 14),
         CodogCard(
           title: '可用词库',
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: List.generate(_dictionaries.length, (i) {
-              final d = _dictionaries[i];
-              final selected = i == _selectedIdx;
-              return ChoiceChip(
-                label: Text('${d.name} (${d.allWords.length})'),
-                selected: selected,
-                selectedColor: CodogColors.softAccentBg,
-                labelStyle: TextStyle(
-                  color: selected ? CodogColors.primaryDark : CodogColors.textBody,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          child: _dictionaries.isEmpty
+              ? const Text(
+                  '暂无词库，可点击上方导入或新建',
+                  style: TextStyle(color: CodogColors.textMuted, fontSize: 12.5),
+                )
+              : Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: List.generate(_dictionaries.length, (i) {
+                    final d = _dictionaries[i];
+                    final selected = i == _selectedIdx;
+                    return ChoiceChip(
+                      label: Text('${d.name} (${d.allWords.length})'),
+                      selected: selected,
+                      selectedColor: CodogColors.softAccentBg,
+                      labelStyle: TextStyle(
+                        color: selected ? CodogColors.primaryDark : CodogColors.textBody,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                      onSelected: (_) => setState(() {
+                        _selectedIdx = i;
+                      }),
+                    );
+                  }),
                 ),
-                onSelected: (_) => setState(() {
-                  _selectedIdx = i;
-                }),
-              );
-            }),
-          ),
         ),
         const SizedBox(height: 14),
         if (current != null)

@@ -7,7 +7,13 @@ import hashlib
 import json
 from pathlib import Path
 
-from codog_desktop.core import DecryptOptions, KeyMode, decrypt_file, inspect_file
+from codog_desktop.core import (
+    DecryptOptions,
+    KeyMode,
+    decrypt_file,
+    inspect_file,
+    inspect_key_file,
+)
 
 VECTORS_PATH = Path(__file__).resolve().parents[2] / "spec" / "test_vectors" / "vectors.json"
 
@@ -27,11 +33,33 @@ def test_shared_golden_vectors(tmp_path: Path) -> None:
         assert info.key_mode == expected_mode
         assert info.key_count == len(vec["encrypt_keys"])
         assert info.is_padded is vec["enable_padding"]
+        assert info.has_ext is vec.get("store_extension", False)
 
         expected_pt = base64.b64decode(vec["plaintext_b64"])
+        expected_ext = vec.get("expected_extension")
         for idx, dkeys in enumerate(vec["decrypt_key_sets"]):
             out_path = tmp_path / f"{vec['name']}_{idx}.out"
-            decrypt_file(ct_path, out_path, DecryptOptions(keys=dkeys))
+            dec_res = decrypt_file(ct_path, out_path, DecryptOptions(keys=dkeys))
             actual_pt = out_path.read_bytes()
             assert actual_pt == expected_pt
+            assert dec_res.recovered_extension == expected_ext
             assert hashlib.sha256(actual_pt).hexdigest() == vec["plaintext_sha256"]
+
+        if "key_file_b64" in vec:
+            kf_path = tmp_path / f"{vec['name']}.codogkey"
+            kf_path.write_bytes(base64.b64decode(vec["key_file_b64"]))
+            kf_info = inspect_key_file(kf_path)
+            assert kf_info.target_mac == info.header_mac
+            kf_base = tmp_path / f"{vec['name']}_kf_auto"
+            kf_res = decrypt_file(
+                ct_path,
+                kf_base,
+                DecryptOptions(key_file_path=kf_path, auto_restore_extension=True),
+            )
+            if expected_ext:
+                assert kf_res.output_path.name == f"{vec['name']}_kf_auto.{expected_ext}"
+            else:
+                assert kf_res.output_path == kf_base
+            actual_kf_pt = kf_res.output_path.read_bytes()
+            assert actual_kf_pt == expected_pt
+            assert hashlib.sha256(actual_kf_pt).hexdigest() == vec["plaintext_sha256"]

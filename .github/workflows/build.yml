@@ -2,9 +2,7 @@ name: Build & Test codog (Desktop + Mobile)
 
 on:
   push:
-    branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -139,6 +137,21 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout repository (for tag annotation notes)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract tag annotation notes
+        id: tag_notes
+        run: |
+          NOTES=$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")
+          {
+            echo 'body<<EOF'
+            echo "${NOTES}"
+            echo 'EOF'
+          } >> "${GITHUB_OUTPUT}"
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
@@ -149,5 +162,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release_assets/*
-          generate_release_notes: true
+          body: ${{ steps.tag_notes.outputs.body }}
+          generate_release_notes: ${{ steps.tag_notes.outputs.body == '' }}
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}

@@ -25,6 +25,10 @@ class WrongKeyError(CodogError):
     """Raised when the supplied key(s) cannot unwrap the file encryption key."""
 
 
+class KeyFileMismatchError(CodogError):
+    """Raised when an encrypted key file does not match the target encrypted file."""
+
+
 class TamperedHeaderError(CodogError):
     """Raised when the header MAC fails verification after unwrapping FEK."""
 

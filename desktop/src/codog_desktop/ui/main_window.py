@@ -47,9 +47,9 @@ class MainWindow(QMainWindow):
         # Sidebar
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(216)
+        sidebar.setFixedWidth(236)
         side_lay = QVBoxLayout(sidebar)
-        side_lay.setContentsMargins(18, 24, 18, 20)
+        side_lay.setContentsMargins(14, 24, 14, 20)
         side_lay.setSpacing(8)
 
         # Brand Header with rounded puppy mascot icon
@@ -69,6 +69,7 @@ class MainWindow(QMainWindow):
         brand.setObjectName("brandTitle")
         brand_sub = QLabel(f"{__version__} · @solomon")
         brand_sub.setObjectName("brandSubtitle")
+        brand_sub.setWordWrap(True)
         brand_text.addWidget(brand)
         brand_text.addWidget(brand_sub)
         brand_lay.addLayout(brand_text, 1)

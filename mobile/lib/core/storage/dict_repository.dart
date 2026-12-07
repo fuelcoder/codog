@@ -32,6 +32,25 @@ class DictionaryRepository {
     return dir;
   }
 
+  Future<Set<String>> _loadDeletedBuiltins(Directory? userDir) async {
+    if (userDir == null) return <String>{};
+    final file = File(p.join(userDir.path, '.deleted_builtins.json'));
+    if (!await file.exists()) return <String>{};
+    try {
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is List) {
+        return decoded.map((e) => e.toString()).toSet();
+      }
+    } catch (_) {}
+    return <String>{};
+  }
+
+  Future<void> _saveDeletedBuiltins(Directory userDir, Set<String> deleted) async {
+    final file = File(p.join(userDir.path, '.deleted_builtins.json'));
+    final sorted = deleted.toList()..sort();
+    await file.writeAsString(const JsonEncoder.withIndent('  ').convert(sorted));
+  }
+
   Future<List<DictionaryData>> listDictionaries() async {
     final result = <DictionaryData>[];
     final builtinIds = <String>{};
@@ -40,8 +59,9 @@ class DictionaryRepository {
     try {
       userDir = await _customDictDir();
     } catch (_) {}
+    final deletedBuiltins = await _loadDeletedBuiltins(userDir);
 
-    // Built-in dictionaries bundled in Flutter assets (with optional user overrides)
+    // Built-in dictionaries bundled in Flutter assets (with optional user overrides & tombstones)
     for (final assetPath in _builtinAssetPaths) {
       try {
         final raw = await (assetLoader ?? rootBundle.loadString)(assetPath);
@@ -52,6 +72,7 @@ class DictionaryRepository {
         );
         if (parsed == null) continue;
         builtinIds.add(parsed.id);
+        if (deletedBuiltins.contains(parsed.id)) continue;
         if (userDir != null) {
           final overrideFile = File(p.join(userDir.path, '${parsed.id}.json'));
           if (await overrideFile.exists()) {
@@ -75,7 +96,10 @@ class DictionaryRepository {
         final files = userDir
             .listSync()
             .whereType<File>()
-            .where((f) => f.path.toLowerCase().endsWith('.json'))
+            .where((f) {
+              final name = p.basename(f.path);
+              return !name.startsWith('.') && name.toLowerCase().endsWith('.json');
+            })
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path));
         for (final file in files) {
@@ -278,15 +302,43 @@ class DictionaryRepository {
     );
   }
 
-  Future<bool> deleteCustomDictionary(String dictId) async {
-    if (!dictId.startsWith('custom_')) return false;
+  Future<bool> deleteDictionary(String dictId) async {
     final dir = await _customDictDir();
     final target = File(p.join(dir.path, '$dictId.json'));
+    var removedFile = false;
     if (await target.exists()) {
       await target.delete();
+      removedFile = true;
+    }
+
+    var isBuiltin = false;
+    for (final assetPath in _builtinAssetPaths) {
+      try {
+        final raw = await (assetLoader ?? rootBundle.loadString)(assetPath);
+        final parsed = _parseJson(
+          raw,
+          fallbackId: p.basenameWithoutExtension(assetPath),
+          isBuiltin: true,
+        );
+        if (parsed != null && parsed.id == dictId) {
+          isBuiltin = true;
+          break;
+        }
+      } catch (_) {}
+    }
+
+    if (isBuiltin) {
+      final deleted = await _loadDeletedBuiltins(dir);
+      deleted.add(dictId);
+      await _saveDeletedBuiltins(dir, deleted);
       return true;
     }
-    return false;
+
+    return removedFile;
+  }
+
+  Future<bool> deleteCustomDictionary(String dictId) {
+    return deleteDictionary(dictId);
   }
 
   static List<String> _stringList(Object? value) {

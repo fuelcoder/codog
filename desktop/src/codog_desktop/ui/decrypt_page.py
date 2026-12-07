@@ -23,13 +23,15 @@ from ..core import (
     DecryptOptions,
     DecryptResult,
     FileInspectInfo,
+    KeyFileInspectInfo,
     KeyMode,
     inspect_file,
+    inspect_key_file,
     normalize_extension,
     resolve_unique_output_path,
 )
 from .theme import apply_card_shadow, format_bytes, reveal_in_file_manager
-from .widgets import DropZoneWidget, KeyRowWidget
+from .widgets import DropZoneWidget, KeyRowWidget, SegmentedControl
 from .workers import DecryptWorker
 
 COMMON_EXTENSIONS = [
@@ -50,6 +52,8 @@ class DecryptPage(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._inspect_info: FileInspectInfo | None = None
+        self._key_file_path: Path | None = None
+        self._key_file_info: KeyFileInspectInfo | None = None
         self._key_rows: list[KeyRowWidget] = []
         self._worker: DecryptWorker | None = None
         self._last_output: Path | None = None
@@ -71,7 +75,7 @@ class DecryptPage(QWidget):
         header_box.setSpacing(4)
         title = QLabel("解密文件")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("支持任意无后缀密文 · 自动识别单/多密钥模式并由你指定还原后缀")
+        subtitle = QLabel("支持任意无后缀密文 · 自动识别单/多密钥模式并自动还原原后缀")
         subtitle.setObjectName("mutedText")
         header_box.addWidget(title)
         header_box.addWidget(subtitle)
@@ -89,41 +93,93 @@ class DecryptPage(QWidget):
         file_card.layout().addWidget(self._inspect_lbl)
         root.addWidget(file_card)
 
-        # Card 2: Dynamic Key Inputs
-        key_card = self._make_card("2. 输入解密密钥")
+        # Card 2: Dynamic Key Inputs OR Encrypted Key File
+        key_card = self._make_card("2. 解密方式与密钥")
+        key_layout = key_card.layout()
+
+        self._decrypt_method_seg = SegmentedControl(
+            [
+                ("passphrase", "输入密钥"),
+                ("keyfile", "密钥文件"),
+            ],
+            initial_value="passphrase",
+        )
+        self._decrypt_method_seg.current_changed.connect(self._on_decrypt_method_changed)
+        key_layout.addWidget(self._decrypt_method_seg)
+
+        # Passphrase sub-panel
+        self._pass_panel = QWidget()
+        self._pass_panel.setStyleSheet("background: transparent;")
+        pass_lay = QVBoxLayout(self._pass_panel)
+        pass_lay.setContentsMargins(0, 4, 0, 0)
+        pass_lay.setSpacing(8)
+
         self._keys_hint = QLabel("选择有效的 codog 加密文件后，将自动展示对应的密钥输入框。")
         self._keys_hint.setObjectName("mutedText")
-        key_card.layout().addWidget(self._keys_hint)
+        pass_lay.addWidget(self._keys_hint)
 
         self._keys_container = QVBoxLayout()
         self._keys_container.setSpacing(8)
-        key_card.layout().addLayout(self._keys_container)
+        pass_lay.addLayout(self._keys_container)
+        key_layout.addWidget(self._pass_panel)
+
+        # Key-file sub-panel (supports both click and drag-and-drop)
+        self._keyfile_panel = QFrame()
+        self._keyfile_panel.setObjectName("subCard")
+        kf_lay = QVBoxLayout(self._keyfile_panel)
+        kf_lay.setContentsMargins(14, 14, 14, 14)
+        kf_lay.setSpacing(10)
+
+        self._kf_drop_zone = DropZoneWidget("点击或拖拽密钥文件（.codogkey 或无后缀均可）")
+        self._kf_drop_zone.file_selected.connect(self._on_key_file_selected)
+        kf_lay.addWidget(self._kf_drop_zone)
+
+        self._kf_status_lbl = QLabel("请点击或拖入对应的加密密钥文件，匹配后可直接解密")
+        self._kf_status_lbl.setObjectName("mutedText")
+        self._kf_status_lbl.setWordWrap(True)
+        kf_lay.addWidget(self._kf_status_lbl)
+
+        self._keyfile_panel.setVisible(False)
+        key_layout.addWidget(self._keyfile_panel)
         root.addWidget(key_card)
 
-        # Card 3: Output filename & extension
-        out_card = self._make_card("3. 解密输出文件名与后缀")
+        # Card 3: Output filename (& legacy manual extension fallback)
+        out_card = self._make_card("3. 解密输出设置")
         out_layout = out_card.layout()
 
-        name_ext_row = QHBoxLayout()
-        name_ext_row.setSpacing(8)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
         name_lbl = QLabel("文件名：")
         name_lbl.setObjectName("mutedText")
-        name_ext_row.addWidget(name_lbl)
+        name_row.addWidget(name_lbl)
         self._name_edit = QLineEdit()
         self._name_edit.setPlaceholderText("解密后的文件名（不含后缀）")
-        name_ext_row.addWidget(self._name_edit, 2)
+        name_row.addWidget(self._name_edit, 1)
+        out_layout.addLayout(name_row)
 
+        self._auto_ext_lbl = QLabel("密文已加密保留原后缀，解密后将自动还原，无需手动指定。")
+        self._auto_ext_lbl.setObjectName("badgeInfo")
+        self._auto_ext_lbl.setWordWrap(True)
+        self._auto_ext_lbl.setVisible(False)
+        out_layout.addWidget(self._auto_ext_lbl)
+
+        # Manual extension panel (shown only for legacy CDG1 files without embedded extension)
+        self._manual_ext_panel = QWidget()
+        self._manual_ext_panel.setStyleSheet("background: transparent;")
+        manual_ext_lay = QVBoxLayout(self._manual_ext_panel)
+        manual_ext_lay.setContentsMargins(0, 0, 0, 0)
+        manual_ext_lay.setSpacing(8)
+
+        ext_row = QHBoxLayout()
+        ext_row.setSpacing(8)
         ext_lbl = QLabel("解密后后缀：")
         ext_lbl.setObjectName("mutedText")
-        name_ext_row.addWidget(ext_lbl)
+        ext_row.addWidget(ext_lbl)
         self._ext_edit = QLineEdit()
-        self._ext_edit.setPlaceholderText("如 pdf / png（可留空）")
-        self._ext_edit.setMinimumWidth(185)
-        self._ext_edit.setMaximumWidth(230)
-        name_ext_row.addWidget(self._ext_edit, 1)
-        out_layout.addLayout(name_ext_row)
+        self._ext_edit.setPlaceholderText("旧版密文未内置后缀，请指定如 pdf / png（可留空）")
+        ext_row.addWidget(self._ext_edit, 1)
+        manual_ext_lay.addLayout(ext_row)
 
-        # Quick extension chips
         chips_row = QHBoxLayout()
         chips_row.setSpacing(6)
         chips_lbl = QLabel("常用后缀：")
@@ -135,7 +191,10 @@ class DecryptPage(QWidget):
             btn.clicked.connect(lambda _checked=False, v=ext_val: self._ext_edit.setText(v))
             chips_row.addWidget(btn)
         chips_row.addStretch()
-        out_layout.addLayout(chips_row)
+        manual_ext_lay.addLayout(chips_row)
+
+        self._manual_ext_panel.setVisible(False)
+        out_layout.addWidget(self._manual_ext_panel)
 
         dir_row = QHBoxLayout()
         dir_row.setSpacing(8)
@@ -229,12 +288,16 @@ class DecryptPage(QWidget):
             self._inspect_info = None
             self._decrypt_btn.setEnabled(False)
             self._rebuild_key_rows(0)
+            self._auto_ext_lbl.setVisible(False)
+            self._manual_ext_panel.setVisible(False)
             self._set_inspect_badge(f"无法识别为有效的 codog 加密文件：{exc}", "badgeError")
             self._keys_hint.setText("请先选择有效的 codog 加密文件。")
             return
 
         self._inspect_info = info
         self._decrypt_btn.setEnabled(True)
+        self._auto_ext_lbl.setVisible(info.has_ext)
+        self._manual_ext_panel.setVisible(not info.has_ext)
         if info.key_mode == KeyMode.OR and info.key_count == 1:
             mode_desc = "单密钥模式"
             hint = "请输入加密时设置的主密钥："
@@ -250,8 +313,9 @@ class DecryptPage(QWidget):
 
         m_mib = info.argon2_m_kib // 1024
         pad_tag = " · 已开启随机体积填充" if info.is_padded else ""
+        ext_tag = " · 已内置加密后缀" if info.has_ext else ""
         self._set_inspect_badge(
-            f"已识别 codog v{info.version} 文件 · {mode_desc} · Argon2id {m_mib} MiB{pad_tag}",
+            f"已识别 codog v{info.version} 文件 · {mode_desc} · Argon2id {m_mib} MiB{pad_tag}{ext_tag}",
             "badgeInfo",
         )
         self._keys_hint.setText(hint)
@@ -261,6 +325,41 @@ class DecryptPage(QWidget):
         self._name_edit.setText(f"{stem}_decrypted")
         if not self._dir_edit.text().strip():
             self._dir_edit.setText(str(p.parent))
+        self._refresh_key_file_match()
+
+    def _on_decrypt_method_changed(self, method: str) -> None:
+        use_kf = method == "keyfile"
+        self._pass_panel.setVisible(not use_kf)
+        self._keyfile_panel.setVisible(use_kf)
+        self._refresh_key_file_match()
+
+    def _on_key_file_selected(self, file_path: str) -> None:
+        p = Path(file_path)
+        try:
+            self._key_file_info = inspect_key_file(p)
+            self._key_file_path = p
+        except (CodogError, OSError) as exc:
+            self._key_file_info = None
+            self._key_file_path = None
+            self._set_kf_badge(f"无效的密钥文件：{exc}", "badgeError")
+            return
+        self._refresh_key_file_match()
+
+    def _refresh_key_file_match(self) -> None:
+        if self._key_file_info is None:
+            return
+        if self._inspect_info is None:
+            self._set_kf_badge("已读取有效密钥文件，请先选择密文文件", "badgeInfo")
+        elif self._key_file_info.target_mac == self._inspect_info.header_mac:
+            self._set_kf_badge("密钥文件与当前密文完全匹配，可直接点击「开始解密」", "badgeSuccess")
+        else:
+            self._set_kf_badge("该密钥文件与当前选中的密文文件不匹配！", "badgeError")
+
+    def _set_kf_badge(self, text: str, object_name: str) -> None:
+        self._kf_status_lbl.setObjectName(object_name)
+        self._kf_status_lbl.setText(text)
+        self._kf_status_lbl.style().unpolish(self._kf_status_lbl)
+        self._kf_status_lbl.style().polish(self._kf_status_lbl)
 
     def _set_inspect_badge(self, text: str, object_name: str) -> None:
         self._inspect_lbl.setObjectName(object_name)
@@ -282,21 +381,33 @@ class DecryptPage(QWidget):
             QMessageBox.warning(self, "提示", "请先选择有效的 codog 加密文件。")
             return
 
-        keys = [row.key_text() for row in self._key_rows]
-        if any(not k for k in keys):
-            QMessageBox.warning(self, "密钥缺失", "请完整填写所有密钥输入框。")
-            return
-        if self._inspect_info.key_mode == KeyMode.AND and len(set(keys)) != len(keys):
-            QMessageBox.warning(self, "重复密钥", "AND 模式需要输入彼此不同的全部密钥。")
-            return
-
         out_dir_text = self._dir_edit.text().strip()
         out_dir = Path(out_dir_text) if out_dir_text else src.parent
         stem = self._name_edit.text().strip() or f"{src.name}_decrypted"
-        ext = normalize_extension(self._ext_edit.text())
+        auto_ext = self._inspect_info.has_ext
+        ext = "" if auto_ext else normalize_extension(self._ext_edit.text())
         output_path = resolve_unique_output_path(out_dir, stem, extension=ext)
 
-        options = DecryptOptions(keys=keys)
+        if self._decrypt_method_seg.value == "keyfile":
+            if self._key_file_path is None or self._key_file_info is None:
+                QMessageBox.warning(self, "缺少密钥文件", "请先选择一个有效的 codog 密钥文件。")
+                return
+            if self._key_file_info.target_mac != self._inspect_info.header_mac:
+                QMessageBox.warning(self, "文件不匹配", "所选密钥文件与当前密文文件不匹配，无法解密。")
+                return
+            options = DecryptOptions(
+                key_file_path=self._key_file_path,
+                auto_restore_extension=auto_ext,
+            )
+        else:
+            keys = [row.key_text() for row in self._key_rows]
+            if any(not k for k in keys):
+                QMessageBox.warning(self, "密钥缺失", "请完整填写所有密钥输入框。")
+                return
+            if self._inspect_info.key_mode == KeyMode.AND and len(set(keys)) != len(keys):
+                QMessageBox.warning(self, "重复密钥", "AND 模式需要输入彼此不同的全部密钥。")
+                return
+            options = DecryptOptions(keys=keys, auto_restore_extension=auto_ext)
 
         self._set_busy(True)
         self._progress.setRange(0, 100)

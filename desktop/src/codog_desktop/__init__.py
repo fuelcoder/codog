@@ -1,3 +1,3 @@
 """codog desktop application package."""
 
-__version__ = "beta.1"
+__version__ = "beta.2"
