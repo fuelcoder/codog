@@ -12,18 +12,27 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            artifact_name: codog-macos-dmg
-            artifact_path: desktop/dist/*.dmg
+            arch: arm64
+            artifact_name: codog-macos-arm64-dmg
+            artifact_path: desktop/dist/codog-*-macos-arm64.dmg
+          - os: macos-15-intel
+            arch: x64
+            artifact_name: codog-macos-x64-dmg
+            artifact_path: desktop/dist/codog-*-macos-x64.dmg
           - os: windows-latest
+            arch: x64
             artifact_name: codog-windows-x64-exe
             artifact_path: desktop/dist/codog-*-windows-x64.exe
           - os: windows-11-arm
+            arch: arm64
             artifact_name: codog-windows-arm64-exe
             artifact_path: desktop/dist/codog-*-windows-arm64.exe
           - os: ubuntu-22.04
+            arch: x64
             artifact_name: codog-linux-x64-appimage
             artifact_path: desktop/dist/codog-*-linux-x64.AppImage
           - os: ubuntu-24.04-arm
+            arch: arm64
             artifact_name: codog-linux-arm64-appimage
             artifact_path: desktop/dist/codog-*-linux-arm64.AppImage
 
@@ -48,7 +57,14 @@ jobs:
 
       - name: Sync Python 3.12 dependencies
         working-directory: desktop
-        run: uv sync --python 3.12 --extra dev
+        shell: bash
+        run: |
+          if [[ "${{ matrix.os }}" == "windows-11-arm" ]]; then
+            export UV_PYTHON_PREFERENCE=only-managed
+            uv sync --python cpython-3.12-windows-aarch64-none --extra dev
+          else
+            uv sync --python 3.12 --extra dev
+          fi
 
       - name: Run pytest suite
         working-directory: desktop
@@ -67,7 +83,7 @@ jobs:
             chmod +x packaging/build_linux.sh
             ./packaging/build_linux.sh
           else
-            powershell -ExecutionPolicy Bypass -File packaging/build_win.ps1
+            pwsh -File packaging/build_win.ps1 -Arch "${{ matrix.arch }}"
           fi
 
       - name: Upload desktop artifact
@@ -75,6 +91,7 @@ jobs:
         with:
           name: ${{ matrix.artifact_name }}
           path: ${{ matrix.artifact_path }}
+          if-no-files-found: error
 
   mobile-test-and-build-android:
     runs-on: ubuntu-latest

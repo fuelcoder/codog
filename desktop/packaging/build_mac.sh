@@ -6,7 +6,12 @@ DESKTOP_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REPO_ROOT="$(cd "${DESKTOP_DIR}/.." && pwd)"
 
 VERSION="$(python3 -c "import json; print(json.load(open('${REPO_ROOT}/VERSION.json'))['display'])")"
-ARCH="$(uname -m)"
+RAW_ARCH="$(uname -m)"
+if [[ "${RAW_ARCH}" == "x86_64" ]]; then
+  ARCH="x64"
+else
+  ARCH="${RAW_ARCH}"
+fi
 DMG_NAME="codog-${VERSION}-macos-${ARCH}.dmg"
 DIST_DIR="${DESKTOP_DIR}/dist"
 APP_PATH="${DIST_DIR}/codog.app"

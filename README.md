@@ -35,8 +35,9 @@
 
 前往本仓库的 [Releases 页面](https://github.com/fuelcoder/codog/releases) 下载对应平台的最新版本安装包：
 
-### macOS（Apple Silicon）
-- 下载 `codog-<版本>-macos-arm64.dmg`。
+### macOS（Apple Silicon / Intel）
+- Apple Silicon（M1/M2/M3/M4）芯片下载 `codog-<版本>-macos-arm64.dmg`；
+- Intel 芯片 Mac 下载 `codog-<版本>-macos-x64.dmg`。
 - 双击打开 `.dmg`，将 `codog.app` 拖入 **Applications（应用程序）** 文件夹。
 - **首次打开提示「无法验证开发者」或「已损坏」？**（因未进行付费 Apple 公证，属开源软件正常现象）：
   - 方式一：打开「系统设置 → 隐私与安全性」，在页面底部点击 **「仍要打开」**；
@@ -103,7 +104,7 @@
 
 | 平台 | 技术栈 | 打包产物 |
 | :--- | :--- | :--- |
-| **macOS** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-macos-arm64.dmg` / `codog.app` |
+| **macOS** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-macos-arm64.dmg` / `codog-<ver>-macos-x64.dmg` |
 | **Windows** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-windows-x64.exe` / `codog-<ver>-windows-arm64.exe` |
 | **Linux** | Python 3.12 (`uv`) + PySide6 (Qt 6) + `cryptography` | `codog-<ver>-linux-x64.AppImage` / `codog-<ver>-linux-arm64.AppImage` |
 | **Android** | Flutter + Dart (`cryptography` + `Isolate` 后台流式引擎) | `codog-<ver>-android.apk` |
